@@ -124,6 +124,30 @@ class TestSilhouetteSlots:
         assert None not in slots
         assert sum(slot in TYPE_LED_SILHOUETTES for slot in chosen) >= 6
 
+    def test_a_wordless_type_stack_is_drawn_as_the_concept(self) -> None:
+        concept = "A tortoise crossing a finish line that is still being painted by a worker."
+        brief = apply_silhouette(
+            _brief(
+                concept,
+                headline_text=None,
+                tagline_text=None,
+                stacked_kicker=None,
+                kicker_text=None,
+            ),
+            "vintage_stack",
+        )
+
+        assert brief.silhouette is None
+        assert brief.layout_type == "full_bleed"
+        assert brief.copy_mode == "no_text"
+        assert brief.headline_text is None
+        assert brief.scene_description == concept
+        prompt = build_flux_prompt(brief).lower()
+        assert "tortoise crossing a finish line" in prompt
+        assert "painted by a worker" in prompt
+        assert "horizontal row of flat icons" not in prompt
+        assert "no person, no body" not in prompt
+
     def test_a_vintage_stack_keeps_the_kicker_and_drops_the_picture(self) -> None:
         brief = apply_silhouette(_brief("Sunday club"), "vintage_stack")
 

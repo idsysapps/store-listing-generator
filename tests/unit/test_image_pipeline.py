@@ -231,6 +231,48 @@ class TestGenerateImagesForBriefs:
         assert call_kwargs["brief_id"] == 42
         assert "raw" in call_kwargs["image_key_raw"]
 
+    def test_a_wordless_type_stack_is_drawn_as_the_concept(self) -> None:
+        image = Image.new("RGB", (64, 64), (255, 0, 255))
+        ImageDraw.Draw(image).rectangle((28, 28, 36, 36), fill=(20, 20, 80))
+        raw = BytesIO()
+        image.save(raw, format="PNG")
+        db = _mock_db_client(
+            briefs=[
+                _brief(
+                    product_type="dtf_apparel",
+                    concept=(
+                        "A tortoise crossing a finish line that is still being painted by a worker."
+                    ),
+                    silhouette="vintage_stack",
+                    layout_type="text_only",
+                    headline_text=None,
+                    tagline_text=None,
+                    scene_description=None,
+                    copy_mode="caption",
+                    style_preset="vintage_screenprint",
+                )
+            ]
+        )
+        comfyui = _comfyui_client()
+        comfyui.generate_qwen_image.return_value = ComfyUIResult(
+            image_bytes=raw.getvalue(), prompt_id="q"
+        )
+
+        result = generate_images_for_briefs(
+            db_client=db,
+            comfyui_client=comfyui,
+            s3_client=MagicMock(),
+            bucket="test-bucket",
+        )
+
+        assert result["images_generated"] == 1
+        assert result["errors"] == 0
+        prompt = comfyui.generate_qwen_image.call_args.kwargs["prompt"].lower()
+        assert "tortoise crossing a finish line" in prompt
+        assert "painted by a worker" in prompt
+        assert "horizontal row of flat icons" not in prompt
+        assert "no person, no body" not in prompt
+
     def test_a_failed_dtf_icon_is_rendered_as_a_type_stack(self) -> None:
         db = _mock_db_client(
             briefs=[

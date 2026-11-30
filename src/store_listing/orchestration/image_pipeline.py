@@ -1163,7 +1163,41 @@ def _generate_single_brief(
     max_lettering_retries = _max_lettering_retries()
 
     # A typography-only design is the text and nothing else: the image model
-    # is never asked for an illustration (issue #196).
+    # is never asked for an illustration (issue #196). A stack that arrived
+    # with no lines still has a picture in the concept. Draw that picture.
+    if layout.layout_type == "text_only" and not layout.needs_text:
+        idea = (brief.concept or "").strip()
+        if idea and not brief_row.get("_wordless_stack_drawn"):
+            logger.warning(
+                "Brief %d has a type stack and no lines; drawing the concept",
+                brief_id,
+            )
+            return _generate_single_brief(
+                {
+                    **brief_row,
+                    "silhouette": None,
+                    "layout_type": "full_bleed",
+                    "scene_description": idea,
+                    "copy_mode": "no_text",
+                    "headline_text": None,
+                    "tagline_text": None,
+                    "kicker_text": None,
+                    "subtitle_text": None,
+                    "footer_text": None,
+                    "_wordless_stack_drawn": True,
+                },
+                storage=storage,
+                comfyui_client=comfyui_client,
+                text_validator=text_validator,
+                db_client=db_client,
+                artwork_validator=artwork_validator,
+                artwork_text_validator=artwork_text_validator,
+                hero_validator=hero_validator,
+                candidate_sink=candidate_sink,
+                brief_rewriter=brief_rewriter,
+                rewritten_brief_ids=rewritten_brief_ids,
+                on_progress=on_progress,
+            )
     if layout.layout_type == "text_only":
         return _upload_text_only(
             brief_row,
