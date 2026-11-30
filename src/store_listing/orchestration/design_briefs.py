@@ -456,9 +456,10 @@ def _concept_key(concept: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", concept.lower()).split())
 
 
-# A scene that names the product is a product mockup, not print artwork. The
-# brief prompt already forbids these; the model occasionally ignores it, and a
-# render of a mug is then rejected by the artwork gate (issue #299).
+# A scene that is a photo of the blank is a product mockup, not print artwork.
+# The brief prompt already forbids these; the model occasionally ignores it
+# (issue #299). A mug drawn inside the picture is the graphic, so the word
+# itself is allowed. "on a mug" is still a mockup.
 _PRODUCT_CONTEXT_PHRASES: Final[tuple[str, ...]] = (
     "mockup",
     "mock-up",
@@ -484,7 +485,6 @@ _PRODUCT_CONTEXT_PHRASES: Final[tuple[str, ...]] = (
     "flat lay",
 )
 _PRODUCT_NOUNS: Final[tuple[str, ...]] = (
-    "mug",
     "t-shirt",
     "shirt",
     "tee",
