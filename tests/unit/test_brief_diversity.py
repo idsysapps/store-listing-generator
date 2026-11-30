@@ -186,6 +186,25 @@ class TestEnforceBriefMix:
         assert evergreen_count(briefs, seed_themes) == 1
 
 
+class TestSellabilityNamesABuyer:
+    def test_the_rules_ask_for_one_buyer_and_a_lockup(self) -> None:
+        rules = SELLABILITY_RULES.lower()
+
+        assert "one buyer" in rules
+        assert "lockup" in rules
+        assert "devotion" in rules
+        for word in SEASONAL_WORDS:
+            assert not re.search(rf"\b{re.escape(word)}\b", rules), word
+
+    def test_the_diversity_rules_name_trades_and_devotions(self) -> None:
+        rules = DIVERSITY_RULES.lower()
+
+        assert "trades" in rules
+        assert "devotions" in rules
+        for word in SEASONAL_WORDS:
+            assert not re.search(rf"\b{re.escape(word)}\b", rules), word
+
+
 class TestTheTaglineRule:
     def test_does_not_ask_the_tagline_to_name_the_occasion(self) -> None:
         rules = (SELLABILITY_RULES + VOICE_RULES).lower()

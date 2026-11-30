@@ -14,7 +14,9 @@ from PIL import Image
 from store_listing.orchestration.art_direction import preset_for
 from store_listing.orchestration.design_briefs import DesignBrief, build_brief_prompt
 from store_listing.orchestration.design_silhouettes import (
+    PICTORIAL_SILHOUETTES,
     SILHOUETTE_IDS,
+    TYPE_LED_SILHOUETTES,
     apply_silhouette,
     assign_batch_silhouettes,
     drawn_roles,
@@ -80,23 +82,33 @@ def _candidate() -> Any:
 
 
 class TestSilhouetteSlots:
-    def test_a_batch_uses_each_silhouette_once_and_at_most_half(self) -> None:
+    def test_a_batch_of_eight_is_type_led_with_at_most_two_pictures(self) -> None:
         slots = plan_silhouette_slots(8, "run-0")
         chosen = [slot for slot in slots if slot]
+        type_led = [slot for slot in chosen if slot in TYPE_LED_SILHOUETTES]
+        pictorial = [slot for slot in chosen if slot in PICTORIAL_SILHOUETTES]
 
-        assert len(chosen) == 4
-        assert len(chosen) == len(set(chosen))
-        assert len(chosen) <= 8 // 2
+        assert len(chosen) == 8
+        assert len(type_led) >= 6
+        assert len(pictorial) <= 2
+        assert "line_scene" not in chosen
+        assert "flat_icon" not in chosen
+        assert "script_scene" not in chosen
+        assert "status_bar" not in chosen
 
-    def test_a_single_brief_is_not_given_a_silhouette(self) -> None:
-        assert plan_silhouette_slots(1, "run-0") == [None]
+    def test_a_single_brief_is_a_type_led_lockup(self) -> None:
+        slots = plan_silhouette_slots(1, "run-0")
 
-    def test_a_run_of_batches_covers_every_silhouette(self) -> None:
+        assert slots[0] in TYPE_LED_SILHOUETTES
+
+    def test_a_run_of_batches_covers_the_sellable_looks(self) -> None:
         seen: set[str] = set()
         for index in range(len(SILHOUETTE_IDS)):
             seen.update(slot for slot in plan_silhouette_slots(8, f"run-{index}") if slot)
 
-        assert seen == set(SILHOUETTE_IDS)
+        assert seen == set(TYPE_LED_SILHOUETTES) | set(PICTORIAL_SILHOUETTES)
+        assert "line_scene" not in seen
+        assert "flat_icon" not in seen
 
     def test_the_prompt_names_every_silhouette_and_slots_the_batch(self) -> None:
         messages = build_brief_prompt([_candidate()], [], date(2026, 10, 22))
@@ -109,8 +121,8 @@ class TestSilhouetteSlots:
             assert silhouette_id in system
         assert "one phrase" in system
         assert len(slots) == payload["max_briefs"]
-        assert len(chosen) <= payload["max_briefs"] // 2
-        assert len(chosen) == len(set(chosen))
+        assert None not in slots
+        assert sum(slot in TYPE_LED_SILHOUETTES for slot in chosen) >= 6
 
     def test_a_vintage_stack_keeps_the_kicker_and_drops_the_picture(self) -> None:
         brief = apply_silhouette(_brief("Sunday club"), "vintage_stack")
@@ -136,14 +148,16 @@ class TestSilhouetteSlots:
         assert brief.scene_description is not None
         assert "isolated shapes" in brief.scene_description
 
-    def test_assignment_does_not_repeat_a_silhouette(self) -> None:
+    def test_assignment_fills_the_batch_with_sellable_lockups(self) -> None:
         briefs = [_brief(f"concept {index}") for index in range(8)]
 
         assigned = assign_batch_silhouettes(briefs, "run-4")
-        chosen = [brief.silhouette for brief in assigned if brief.silhouette]
+        chosen = [brief.silhouette for brief in assigned]
 
-        assert len(chosen) <= 4
-        assert len(chosen) == len(set(chosen))
+        assert all(chosen)
+        assert sum(slot in TYPE_LED_SILHOUETTES for slot in chosen) >= 6
+        assert "line_scene" not in chosen
+        assert "flat_icon" not in chosen
 
 
 class TestPicturePrompts:
@@ -167,6 +181,23 @@ class TestPicturePrompts:
             assert "no person" in prompt
             assert "solid pure magenta" in prompt
             assert "on the garment" not in prompt
+
+    def test_a_sellable_picture_is_one_flat_icon(self) -> None:
+        for silhouette_id in (*PICTORIAL_SILHOUETTES, "band_crest", "collegiate_arch"):
+            brief = apply_silhouette(
+                _brief("Original", scene_description="a small original subject"),
+                silhouette_id,
+            )
+            prompt = build_flux_prompt(brief).lower()
+
+            assert "flat icon" in prompt
+            assert "spot colours" in prompt
+            assert "character" not in prompt
+            assert " place" not in prompt
+            preset = brief.style_preset
+            assert preset in {"vintage_screenprint", "distressed_band_tee", "seventies_retro"}
+            if silhouette_id != "retro_badge":
+                assert preset != "seventies_retro"
 
     def test_a_no_text_silhouette_keeps_the_subject_it_was_given(self) -> None:
         brief = apply_silhouette(

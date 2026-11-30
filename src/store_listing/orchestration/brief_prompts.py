@@ -206,6 +206,10 @@ SELLABILITY_RULES: Final[str] = (
     "franchise or a trademark.\n"
     "- Specificity beats a broad pun: write for a niche, an inside joke, a "
     "profession, or a subculture.\n"
+    "- Name one buyer: a role, a trade, a hobby, or a devotion. The shirt is a "
+    "lockup, a stack of type, an arch, or a crest, and not a scene with a caption.\n"
+    "- A devotion is a saint, a sacrament, or a prayer the buyer already knows. "
+    "Write a new line. Do not copy a famous slogan.\n"
     "- Ask: would a stranger wear this without the product description? If not, "
     "rewrite it or leave the design text-free.\n"
 )
@@ -387,7 +391,8 @@ DIVERSITY_RULES: Final[str] = (
     "- At most {max_per_theme} briefs may be tied to the same event.\n"
     "- At least {min_evergreen} briefs in the batch must NOT be tied to any event.\n"
     "- If the signals are mostly seasonal, build the evergreen briefs out of the "
-    "standing themes in the signals (occupations, hobbies, pets, food, home, sports).\n"
+    "standing themes in the signals (occupations, hobbies, pets, food, home, "
+    "sports, trades, and devotions).\n"
 )
 
 # The words that must not appear in the shared rules. A rule that mentions a

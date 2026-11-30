@@ -44,7 +44,9 @@ def _make_brief(**overrides: Any) -> DesignBrief:
 
 def _client(image_bytes: bytes | None = b"\x89PNG\r\n\x1a\n", **kwargs: Any) -> MagicMock:
     client = MagicMock()
-    client.generate_image.return_value = ComfyUIResult(image_bytes=image_bytes, prompt_id="p1")
+    drawn = ComfyUIResult(image_bytes=image_bytes, prompt_id="p1")
+    client.generate_image.return_value = drawn
+    client.generate_qwen_image.return_value = drawn
     client.remove_background.return_value = ComfyUIResult(
         image_bytes=b"transparent", prompt_id="p2"
     )
@@ -447,7 +449,7 @@ class TestGenerateImage:
 
     def test_a_client_error_becomes_an_error_result_instead_of_raising(self) -> None:
         client = _client()
-        client.generate_image.side_effect = ComfyUIError("ComfyUI rejected the workflow")
+        client.generate_qwen_image.side_effect = ComfyUIError("ComfyUI rejected the workflow")
         brief = _make_brief(layout_type="full_bleed", headline_text=None)
 
         result = generate_image(brief, comfyui_client=client)
@@ -620,14 +622,32 @@ class TestPersonalImageModel:
         assert "No lettering" in prompt
         assert "Judy Hopps" in prompt
 
-    def test_a_sellable_brief_stays_on_flux_schnell(self) -> None:
+    def test_a_sellable_dtf_brief_is_drawn_by_qwen(self) -> None:
         client = _client()
+        brief = _make_brief(
+            silhouette="collegiate_arch",
+            layout_type="emblem",
+            scene_description="one flat icon in two or three spot colours",
+        )
 
-        generate_image(_make_brief(), comfyui_client=client, seed=1)
+        generate_image(brief, comfyui_client=client, seed=1)
 
-        client.generate_image.assert_called_once()
+        client.generate_image.assert_not_called()
         client.generate_flux2_image.assert_not_called()
-        client.generate_qwen_image.assert_not_called()
+        prompt = client.generate_qwen_image.call_args.kwargs["prompt"].lower()
+        assert "flat icon" in prompt
+        assert "spot colours" in prompt
+        assert "character" not in prompt
+
+    def test_a_failed_qwen_render_does_not_fall_back_to_schnell(self) -> None:
+        client = _client()
+        client.generate_qwen_image.side_effect = ComfyUIError("Qwen is down")
+
+        result = generate_image(_make_brief(), comfyui_client=client, seed=1)
+
+        assert result.image_bytes is None
+        assert result.error is not None
+        client.generate_image.assert_not_called()
 
     def test_a_personal_dtf_graphic_is_cut_out(self) -> None:
         client = _client()
@@ -669,7 +689,8 @@ class TestPersonalImageModel:
 
         generate_image(brief, comfyui_client=client, seed=1234)
 
-        assert client.generate_image.call_args.kwargs["seed"] == 1234
+        assert client.generate_qwen_image.call_args.kwargs["seed"] == 1234
+        client.generate_image.assert_not_called()
 
     def test_an_extra_prompt_is_appended_for_retries(self) -> None:
         client = _client()
@@ -681,8 +702,9 @@ class TestPersonalImageModel:
             extra_prompt='The text must read exactly "SPOOKY SEASON".',
         )
 
-        prompt = client.generate_image.call_args.kwargs["prompt"]
+        prompt = client.generate_qwen_image.call_args.kwargs["prompt"]
         assert 'The text must read exactly "SPOOKY SEASON".' in prompt
+        client.generate_image.assert_not_called()
 
 
 class TestTheLookOfTheDesign:
@@ -771,7 +793,8 @@ class TestTheLookOfTheDesign:
 
         generate_image(_make_brief(style_preset="vintage_screenprint"), comfyui_client=client)
 
-        negative = client.generate_image.call_args.kwargs["negative_prompt"]
+        negative = client.generate_qwen_image.call_args.kwargs["negative_prompt"]
+        client.generate_image.assert_not_called()
         assert "paper texture" in negative
 
     def test_the_background_stays_the_last_word(self) -> None:
@@ -881,8 +904,8 @@ class TestTheTemplates:
             comfyui_client=client,
         )
 
-        assert client.generate_image.call_args.kwargs["width"] == 1216
-        assert client.generate_image.call_args.kwargs["height"] == 832
+        assert client.generate_qwen_image.call_args.kwargs["width"] == 1216
+        assert client.generate_qwen_image.call_args.kwargs["height"] == 832
 
     def test_a_square_template_is_rendered_square(self) -> None:
         client = _client()
@@ -892,8 +915,8 @@ class TestTheTemplates:
             comfyui_client=client,
         )
 
-        assert client.generate_image.call_args.kwargs["width"] == 1024
-        assert client.generate_image.call_args.kwargs["height"] == 1024
+        assert client.generate_qwen_image.call_args.kwargs["width"] == 1024
+        assert client.generate_qwen_image.call_args.kwargs["height"] == 1024
 
 
 class TestMerchandiseScope:

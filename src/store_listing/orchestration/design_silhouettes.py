@@ -24,8 +24,10 @@ from store_listing.orchestration.copy_modes import CAPTION, NO_TEXT
 from store_listing.orchestration.text_compositor import DrawnRole
 
 __all__ = [
+    "PICTORIAL_SILHOUETTES",
     "SILHOUETTES",
     "SILHOUETTE_IDS",
+    "TYPE_LED_SILHOUETTES",
     "DesignSilhouette",
     "RoleSpec",
     "apply_silhouette",
@@ -79,6 +81,22 @@ class DesignSilhouette:
 
 
 _ISOLATED = "isolated shapes, no letters, no backdrop"
+_FLAT_ICON = f"one flat icon in two or three spot colours, {_ISOLATED}"
+
+# Sellable batches are type-led lockups. A batch may keep two pictorial
+# shirts. Scene looks stay defined for a later personal use and are not
+# rotated into the catalog.
+TYPE_LED_SILHOUETTES: Final[tuple[str, ...]] = (
+    "vintage_stack",
+    "collegiate_arch",
+    "dictionary",
+    "band_crest",
+)
+PICTORIAL_SILHOUETTES: Final[tuple[str, ...]] = (
+    "icon_row",
+    "market_label",
+    "retro_badge",
+)
 
 SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
     "vintage_stack": DesignSilhouette(
@@ -130,7 +148,7 @@ SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
         layout_type="emblem",
         style_preset="seventies_retro",
         composition=(
-            "a small cluster of simple original characters under one thin rainbow "
+            "one flat icon in two or three spot colours under one thin rainbow "
             "arch and below a clear horizontal centre band, the arch is a stroke "
             f"and not a filled plate, {_ISOLATED}"
         ),
@@ -161,7 +179,7 @@ SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
         copy_mode=CAPTION,
         layout_type="emblem",
         style_preset="distressed_band_tee",
-        composition=(f"one centered creature or object in the middle of the frame, {_ISOLATED}"),
+        composition=_FLAT_ICON,
         keep_out=(
             "leave the space above the subject unprinted and leave a clear "
             "horizontal gap across the lower third unprinted"
@@ -204,7 +222,7 @@ SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
         copy_mode=CAPTION,
         layout_type="emblem",
         style_preset="distressed_band_tee",
-        composition=(f"one small simple mark in the centre, {_ISOLATED}"),
+        composition=_FLAT_ICON,
         keep_out="leave the space above the mark and both sides of the mark unprinted",
         copy_shape=(
             "headline_text is one arched word, kicker_text and tagline_text are one "
@@ -230,11 +248,8 @@ SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
         label="Icon row",
         copy_mode=CAPTION,
         layout_type="emblem",
-        style_preset="seventies_retro",
-        composition=(
-            "three to five simple repeated shapes in a horizontal row, one of them "
-            f"with a simple pattern, {_ISOLATED}"
-        ),
+        style_preset="vintage_screenprint",
+        composition=(f"a horizontal row of flat icons in two or three spot colours, {_ISOLATED}"),
         keep_out="leave the space below the row unprinted",
         copy_shape="tagline_text is one script line of 1-3 words and the other lines are null",
         roles=(
@@ -256,10 +271,7 @@ SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
         copy_mode=CAPTION,
         layout_type="emblem",
         style_preset="vintage_screenprint",
-        composition=(
-            "a small still-life cluster in the centre with bare ground on both "
-            f"sides and under the cluster, {_ISOLATED}"
-        ),
+        composition=_FLAT_ICON,
         keep_out=("leave the top, both sides of the cluster, and the area under it unprinted"),
         copy_shape=(
             "headline_text is one word for a wide arch, subtitle_text is a short "
@@ -441,21 +453,32 @@ def _rotation(batch_id: str) -> int:
 
 
 def plan_silhouette_slots(count: int, batch_id: str = "") -> list[str | None]:
-    """One slot per brief. None keeps the ordinary path.
+    """One silhouette per brief.
 
-    At most half the batch, at most one of each silhouette. The window
-    rotates with the batch id so successive batches are not the same four.
+    The batch is type-led. A batch of eight keeps at most two pictorial
+    shirts. A type-led look may repeat. Scene looks are not in the rotation.
     """
+    if count <= 0:
+        return []
+    pictorial_count = 0 if count < 4 else min(2, count)
+    if count >= 8:
+        pictorial_count = min(2, count - 6)
+    type_count = count - pictorial_count
+    start = _rotation(batch_id)
+    type_ids = [
+        TYPE_LED_SILHOUETTES[(start + offset) % len(TYPE_LED_SILHOUETTES)]
+        for offset in range(type_count)
+    ]
+    picture_ids = [
+        PICTORIAL_SILHOUETTES[(start + offset) % len(PICTORIAL_SILHOUETTES)]
+        for offset in range(pictorial_count)
+    ]
+    picks = type_ids + picture_ids
     slots: list[str | None] = [None] * count
-    reserved = min(len(SILHOUETTE_IDS), count // 2)
-    if reserved <= 0:
-        return slots
-    start = _rotation(batch_id) % len(SILHOUETTE_IDS)
-    picks = [SILHOUETTE_IDS[(start + offset) % len(SILHOUETTE_IDS)] for offset in range(reserved)]
     rng = random.Random(f"{batch_id}|silhouettes|{count}")
     positions = list(range(count))
     rng.shuffle(positions)
-    for silhouette_id, index in zip(picks, positions, strict=False):
+    for silhouette_id, index in zip(picks, positions, strict=True):
         slots[index] = silhouette_id
     return slots
 

@@ -57,7 +57,11 @@ from store_listing.orchestration.design_quality import (
     text_overlap,
     with_contrast,
 )
-from store_listing.orchestration.design_silhouettes import drawn_roles, silhouette_for
+from store_listing.orchestration.design_silhouettes import (
+    apply_silhouette,
+    drawn_roles,
+    silhouette_for,
+)
 from store_listing.orchestration.design_templates import composition_for, resolve_template
 from store_listing.orchestration.headline_voice import DEFAULT_VOICE
 from store_listing.orchestration.hero_descriptor import (
@@ -999,6 +1003,84 @@ def _scene_rewritten_for_lettering(
     return scene
 
 
+def _type_stack_or_none(brief: DesignBrief) -> DesignBrief | None:
+    """A vintage type stack when a sellable icon could not be drawn.
+
+    Personal briefs keep their own failure path. A brief with no lines has
+    nothing to set in type.
+    """
+    if brief.personal_use or brief.product_type != "dtf_apparel":
+        return None
+    lines = (
+        brief.headline_text,
+        brief.tagline_text,
+        brief.kicker_text,
+        brief.subtitle_text,
+        brief.footer_text,
+    )
+    if not any(isinstance(line, str) and line.strip() for line in lines):
+        return None
+    return apply_silhouette(brief, "vintage_stack")
+
+
+def _stack_layout(brief: DesignBrief) -> LayoutSpec:
+    preset = preset_for(brief.style_preset)
+    return LayoutSpec(
+        layout_type="text_only",
+        headline_text=brief.headline_text,
+        tagline_text=brief.tagline_text,
+        font_color=font_colour(brief),
+        font_family=brief.font_family,
+        tagline_font_family=tagline_family_for(preset, brief.voice) if preset else None,
+        voice=brief.voice,
+        garment_color=brief.garment_color,
+        text_plan=None,
+        text_embed_profile=_text_embed_profile(),
+        roles=drawn_roles(brief) or None,
+    )
+
+
+def _upload_type_stack(
+    brief_row: dict[str, Any],
+    brief: DesignBrief,
+    *,
+    storage: ImageStorageClient,
+    db_client: Any,
+    text_validator: TextValidator | None,
+    candidate_sink: Callable[[Candidate], None] | None,
+) -> tuple[bool, str | None]:
+    """Draw the lines as a vintage stack. The image model is not asked again."""
+    layout = _stack_layout(brief)
+    if candidate_sink is not None:
+        product_type = brief_row["product_type"]
+        raw_bytes = composite_text(blank_canvas(product_type), layout)
+        transparent_bytes: bytes | None = None
+        if product_type == "dtf_apparel":
+            transparent_bytes = composite_text(
+                blank_canvas(product_type, transparent=True),
+                layout,
+                transparent=True,
+            )
+        candidate_sink(
+            _quality_candidate(
+                name="type-stack",
+                raw_bytes=raw_bytes,
+                transparent_bytes=transparent_bytes,
+                layout=layout,
+                subject_bytes=None,
+                garment_color=brief.garment_color,
+            )
+        )
+        return True, None
+    return _upload_text_only(
+        brief_row,
+        layout,
+        storage=storage,
+        db_client=db_client,
+        text_validator=text_validator,
+    )
+
+
 def _generate_single_brief(
     brief_row: dict[str, Any],
     *,
@@ -1142,6 +1224,17 @@ def _generate_single_brief(
                 brief_id,
                 result.error,
             )
+            stacked = _type_stack_or_none(brief)
+            if stacked is not None:
+                logger.warning("Brief %d: rendering a type stack after the icon failed", brief_id)
+                return _upload_type_stack(
+                    brief_row,
+                    stacked,
+                    storage=storage,
+                    db_client=db_client,
+                    text_validator=text_validator,
+                    candidate_sink=candidate_sink,
+                )
             return False, result.error or "image generation failed"
 
         # The artwork gate: the picture has to be the design, not the product

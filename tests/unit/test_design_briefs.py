@@ -1026,7 +1026,10 @@ class TestGenerateDesignBriefs:
         generate_design_briefs(db, llm, "test-model", today=date(2026, 10, 1))
 
         kwargs = db.insert_design_brief.call_args.kwargs
-        assert kwargs["copy_mode"] == "type_hero"
+        # A sellable brief is locked to the day's type-led silhouette. The
+        # kicker survives when that lockup has a kicker line.
+        assert kwargs["copy_mode"] == "caption"
+        assert kwargs["silhouette"] == "collegiate_arch"
         assert kwargs["kicker_text"] == "IN MY SPOOKY ERA"
 
     def test_a_brief_that_repeats_a_stored_concept_is_dropped(
@@ -1168,9 +1171,12 @@ class TestGenerateDesignBriefs:
         generate_design_briefs(db, llm, "test-model", today=date(2026, 10, 1))
 
         kwargs = db.insert_design_brief.call_args.kwargs
-        assert kwargs["copy_mode"] == "no_text"
-        assert kwargs["layout_type"] == "full_bleed"
+        # A no_text answer drops its line before the lockup is applied, so the
+        # emblem has no headline. The batch is still a caption lockup.
+        assert kwargs["copy_mode"] == "caption"
+        assert kwargs["layout_type"] == "emblem"
         assert kwargs["headline_text"] is None
+        assert kwargs["silhouette"] == "collegiate_arch"
 
     def test_the_briefs_past_the_event_quota_are_not_created(self) -> None:
         # Three briefs for the same event is a season taking the batch
@@ -2311,7 +2317,9 @@ class TestTheTypeOfTheBrief:
 
         stored = db.insert_design_brief.call_args.kwargs
         assert stored["voice"] == "cozy"
-        assert stored["font_family"] == family_for_voice("cozy")
+        # The lockup picks the type. Collegiate arch draws the headline in Bebas.
+        assert stored["font_family"] == "bebas"
+        assert stored["silhouette"] == "collegiate_arch"
 
 
 class TestConceptFreshness:

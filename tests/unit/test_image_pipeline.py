@@ -130,7 +130,9 @@ def _mock_db_client(briefs: list[dict[str, Any]] | None = None) -> MagicMock:
 
 def _comfyui_client(raw: bytes = b"raw-bytes", transparent: bytes = b"transparent") -> MagicMock:
     client = MagicMock()
-    client.generate_image.return_value = ComfyUIResult(image_bytes=raw, prompt_id="p1")
+    drawn = ComfyUIResult(image_bytes=raw, prompt_id="p1")
+    client.generate_image.return_value = drawn
+    client.generate_qwen_image.return_value = drawn
     client.remove_background.return_value = ComfyUIResult(image_bytes=transparent, prompt_id="p2")
     return client
 
@@ -228,6 +230,38 @@ class TestGenerateImagesForBriefs:
         call_kwargs = db.update_brief_image_keys.call_args.kwargs
         assert call_kwargs["brief_id"] == 42
         assert "raw" in call_kwargs["image_key_raw"]
+
+    def test_a_failed_dtf_icon_is_rendered_as_a_type_stack(self) -> None:
+        db = _mock_db_client(
+            briefs=[
+                _brief(
+                    product_type="dtf_apparel",
+                    layout_type="emblem",
+                    silhouette="collegiate_arch",
+                    headline_text="Sunday",
+                    tagline_text="Club",
+                    kicker_text="Off duty",
+                    scene_description="one flat icon",
+                    style_preset="distressed_band_tee",
+                )
+            ]
+        )
+        comfyui = _comfyui_client()
+        comfyui.generate_qwen_image.side_effect = ComfyUIError("Qwen is down")
+
+        result = generate_images_for_briefs(
+            db_client=db,
+            comfyui_client=comfyui,
+            s3_client=MagicMock(),
+            bucket="test-bucket",
+            text_validator=_validator(True),
+        )
+
+        assert result["images_generated"] == 1
+        assert result["errors"] == 0
+        comfyui.generate_image.assert_not_called()
+        comfyui.remove_background.assert_not_called()
+        db.update_brief_image_keys.assert_called_once()
 
     def test_dtf_brief_uploads_the_transparent_png(self) -> None:
         db = _mock_db_client(briefs=[_brief(product_type="dtf_apparel")])
@@ -2085,7 +2119,7 @@ class TestTypographicHeroPath:
             ]
         )
         comfy = _comfyui_client()
-        comfy.generate_image.return_value = ComfyUIResult(image_bytes=_real_png())
+        comfy.generate_qwen_image.return_value = ComfyUIResult(image_bytes=_real_png())
         comfy.remove_background.return_value = ComfyUIResult(image_bytes=_isolated_mark())
 
         result = generate_images_for_briefs(
@@ -2097,9 +2131,9 @@ class TestTypographicHeroPath:
         )
 
         assert result["images_generated"] == 1
-        comfy.generate_qwen_image.assert_not_called()
-        comfy.generate_image.assert_called()
-        prompt = comfy.generate_image.call_args.kwargs["prompt"].lower()
+        comfy.generate_image.assert_not_called()
+        comfy.generate_qwen_image.assert_called()
+        prompt = comfy.generate_qwen_image.call_args.kwargs["prompt"].lower()
         assert "isolated motifs" in prompt
         assert "ribbon bows" in prompt
         assert "champagne flutes" in prompt
@@ -2215,14 +2249,13 @@ class TestModelTextPath:
     def test_a_caption_does_not_use_qwen_even_when_model_text_is_enabled(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # MODEL_TEXT_ENABLED used to route painted captions to Qwen. The
-        # bake-off found Qwen lost the headline on five of nine captions, so
-        # caption routing needs its own opt-in (issue #307).
+        # The icon is drawn by Qwen. The headline stays with the compositor:
+        # painting the line into the picture lost it (issue #307).
         monkeypatch.setenv("MODEL_TEXT_ENABLED", "1")
         monkeypatch.delenv("MODEL_TEXT_CAPTION_ENABLED", raising=False)
         db = _mock_db_client(briefs=[self._painted_brief()])
         comfy = _comfyui_client()
-        comfy.generate_image.return_value = ComfyUIResult(image_bytes=_real_png())
+        comfy.generate_qwen_image.return_value = ComfyUIResult(image_bytes=_real_png())
 
         generate_images_for_briefs(
             db_client=db,
@@ -2232,14 +2265,16 @@ class TestModelTextPath:
             hero_validator=self._text_validator(),
         )
 
-        comfy.generate_image.assert_called_once()
-        comfy.generate_qwen_image.assert_not_called()
+        comfy.generate_image.assert_not_called()
+        prompt = comfy.generate_qwen_image.call_args.kwargs["prompt"]
+        assert "Forever In My Heart" not in prompt
+        assert "no text" in prompt.lower() or "without any lettering" in prompt.lower()
 
     def test_the_path_is_off_by_default(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("MODEL_TEXT_ENABLED", raising=False)
         db = _mock_db_client(briefs=[self._painted_brief()])
         comfy = _comfyui_client()
-        comfy.generate_image.return_value = ComfyUIResult(image_bytes=_real_png())
+        comfy.generate_qwen_image.return_value = ComfyUIResult(image_bytes=_real_png())
 
         generate_images_for_briefs(
             db_client=db,
@@ -2249,8 +2284,9 @@ class TestModelTextPath:
             hero_validator=self._text_validator(),
         )
 
-        comfy.generate_image.assert_called_once()
-        comfy.generate_qwen_image.assert_not_called()
+        comfy.generate_image.assert_not_called()
+        prompt = comfy.generate_qwen_image.call_args.kwargs["prompt"]
+        assert "Forever In My Heart" not in prompt
 
     def test_a_carrier_keeps_the_compositor(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("MODEL_TEXT_ENABLED", "1")
@@ -2264,7 +2300,7 @@ class TestModelTextPath:
         }
         db = _mock_db_client(briefs=[brief])
         comfy = _comfyui_client()
-        comfy.generate_image.return_value = ComfyUIResult(image_bytes=_real_png())
+        comfy.generate_qwen_image.return_value = ComfyUIResult(image_bytes=_real_png())
 
         generate_images_for_briefs(
             db_client=db,
@@ -2274,8 +2310,9 @@ class TestModelTextPath:
             hero_validator=self._text_validator(),
         )
 
-        comfy.generate_image.assert_called_once()
-        comfy.generate_qwen_image.assert_not_called()
+        comfy.generate_image.assert_not_called()
+        prompt = comfy.generate_qwen_image.call_args.kwargs["prompt"]
+        assert "Forever In My Heart" not in prompt
 
     def test_a_failed_text_gate_does_not_upload(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("MODEL_TEXT_ENABLED", "1")
@@ -2402,7 +2439,7 @@ class TestCandidateSelection:
         )
         db = _mock_db_client(briefs=[self._row()])
         comfy = _comfyui_client()
-        comfy.generate_image.side_effect = [
+        comfy.generate_qwen_image.side_effect = [
             ComfyUIResult(image_bytes=_real_png(color="red")),
             ComfyUIResult(image_bytes=_real_png(color="blue")),
         ]
@@ -2420,7 +2457,8 @@ class TestCandidateSelection:
         )
 
         assert result == {"status": "success", "images_generated": 1, "errors": 0}
-        assert comfy.generate_image.call_count == 2
+        assert comfy.generate_qwen_image.call_count == 2
+        comfy.generate_image.assert_not_called()
         db.update_brief_image_keys.assert_called_once()
 
         # The raw upload is the first put_object call. The second candidate was

@@ -427,6 +427,7 @@ def build_flux_prompt(brief: DesignBrief) -> str:
     parts.append(f"{background}.")
     if silhouette is not None:
         parts.append(
+            "The frame outside the icon is the magenta key. "
             "The whole frame outside the graphic is solid pure magenta. "
             "No person, no clothing, no fabric, no collar, no sleeves."
         )
@@ -515,7 +516,8 @@ def generate_image(
 
     A personal brief is drawn by Qwen-Image 2.1 by default, or by FLUX.2 dev when
     the brief asks for it, from the researched graphic (and reference photos for
-    FLUX.2). Every other brief stays on Flux Schnell.
+    FLUX.2). A sellable DTF brief is also drawn by Qwen. Sublimation stays on
+    Flux Schnell. A failed Qwen render is not sent to Schnell.
 
     ``dtf_apparel`` briefs get their background removed with BiRefNet on the DGX;
     the original render is kept in ``raw_bytes``. Failures never raise - they are
@@ -566,6 +568,17 @@ def generate_image(
                     height=height,
                     on_tick=sampling,
                 )
+        elif brief.product_type == "dtf_apparel":
+            # Schnell ignores the negative prompt at cfg 1, so a sellable
+            # shirt icon is drawn by Qwen. There is no Schnell fallback.
+            result = comfyui_client.generate_qwen_image(
+                prompt=prompt,
+                seed=seed,
+                width=width,
+                height=height,
+                negative_prompt=negative_prompt,
+                on_tick=sampling,
+            )
         else:
             result = comfyui_client.generate_image(
                 prompt=prompt,
