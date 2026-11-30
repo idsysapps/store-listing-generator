@@ -1238,8 +1238,12 @@ def _generate_single_brief(
             return False, result.error or "image generation failed"
 
         # The artwork gate: the picture has to be the design, not the product
-        # it is printed on (issue #195).
-        if artwork_validator is not None:
+        # it is printed on (issue #195). A silhouette icon already had to be a
+        # flat mark on magenta. Asking the vision model whether that mark is a
+        # product calls the icon a mockup and then asks for a scene rewrite.
+        if artwork_validator is not None and not (
+            brief.silhouette and brief.product_type == "dtf_apparel"
+        ):
             artwork = artwork_validator.validate(result.raw_bytes or result.image_bytes)
             if artwork.is_product:
                 artwork_attempts += 1

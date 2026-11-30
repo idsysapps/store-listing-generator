@@ -1825,6 +1825,12 @@ class TestSceneGuard:
     def test_a_flat_graphic_is_allowed(self) -> None:
         assert screen_scene("scattered roasted coffee beans in a flat graphic") is None
 
+    def test_a_mug_inside_the_picture_is_the_graphic(self) -> None:
+        scene = "a tiny exhausted snowman sitting huddled inside a giant steaming coffee mug"
+
+        assert screen_scene(scene) is None
+        assert screen_scene("the slogan printed on a mug") is not None
+
     def test_a_negated_product_is_allowed(self) -> None:
         assert screen_scene("steam curling into a cross, no cup, no product, no words") is None
 

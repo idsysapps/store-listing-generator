@@ -1613,6 +1613,43 @@ class TestArtworkGate:
         assert result["images_generated"] == 1
         s3.put_object.assert_called()
 
+    def test_a_flat_icon_is_not_judged_as_a_product_photo(self) -> None:
+        image = Image.new("RGB", (64, 64), (255, 0, 255))
+        ImageDraw.Draw(image).rectangle((28, 28, 36, 36), fill=(20, 20, 80))
+        raw = BytesIO()
+        image.save(raw, format="PNG")
+        db = _mock_db_client(
+            briefs=[
+                _brief(
+                    product_type="dtf_apparel",
+                    layout_type="emblem",
+                    silhouette="collegiate_arch",
+                    headline_text="Snozzle",
+                    scene_description="one flat icon in two or three spot colours",
+                    style_preset="distressed_band_tee",
+                )
+            ]
+        )
+        comfyui = _comfyui_client()
+        comfyui.generate_qwen_image.return_value = ComfyUIResult(
+            image_bytes=raw.getvalue(), prompt_id="q"
+        )
+        validator = _artwork_validator("product")
+
+        result = generate_images_for_briefs(
+            db_client=db,
+            comfyui_client=comfyui,
+            s3_client=MagicMock(),
+            bucket="test-bucket",
+            artwork_validator=validator,
+            text_validator=_validator(True),
+        )
+
+        assert result["images_generated"] == 1
+        assert result["errors"] == 0
+        validator.validate.assert_not_called()
+        db.update_brief_image_status.assert_not_called()
+
     def test_the_artwork_gate_is_not_run_for_a_typography_only_design(self) -> None:
         db = _mock_db_client(
             briefs=[_brief(layout_type="text_only", headline_text="SPOOKY SEASON")]
