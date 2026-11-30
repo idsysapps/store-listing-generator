@@ -237,9 +237,13 @@ SEASONAL_SEED_RULES: Final[dict[str, SeasonalRule]] = {
 
 # Standing themes. They are not tied to a date, so they are always in
 # season and they keep the pool from being nothing but a holiday.
-# One of these is reserved every day, with the faith seed. The rest of the
-# daily pick rotates through the other standing themes.
+# One identity seed and one fun seed are reserved every day. Faith is added
+# every fourth day, so a devotion stays available without taking the pick.
 IDENTITY_THEMES: Final[frozenset[str]] = frozenset({"family", "hobbies", "trades"})
+FUN_THEMES: Final[frozenset[str]] = frozenset(
+    {"pets", "careers", "wellness", "food", "outdoors", "sarcasm", "sports", "home"}
+)
+FAITH_EVERY_N_DAYS: Final[int] = 4
 
 EVERGREEN_SEED_RULES: Final[dict[str, EvergreenRule]] = {
     "faith": EvergreenRule(
@@ -428,20 +432,23 @@ def get_evergreen_seeds_to_inject(
 ) -> list[tuple[str, str, str]]:
     """The standing theme seeds to inject today: (seed, theme, rule name).
 
-    One faith seed and one identity seed (family, hobby, or trade) are reserved.
-    The remaining slots rotate through the other themes, so a devotion is in
-    the pool every day without taking the whole pick.
+    One identity seed and one fun seed are reserved. A faith seed is added
+    every fourth day. The remaining slots rotate through the other
+    non-devotional themes, so a feast week does not turn the whole pick
+    into a devotion.
     """
     faith: list[tuple[str, str, str]] = []
     identity: list[tuple[str, str, str]] = []
-    rest: list[tuple[str, str, str]] = []
+    fun: list[tuple[str, str, str]] = []
     for name, rule in EVERGREEN_SEED_RULES.items():
         if rule.theme == "faith":
             bucket = faith
         elif rule.theme in IDENTITY_THEMES:
             bucket = identity
+        elif rule.theme in FUN_THEMES:
+            bucket = fun
         else:
-            bucket = rest
+            bucket = fun
         for seed in rule.seeds:
             bucket.append((seed, rule.theme, name))
 
@@ -461,13 +468,18 @@ def get_evergreen_seeds_to_inject(
         chosen.append(pair)
         seen.add(pair[0])
 
-    take(faith)
     take(identity)
-    if rest and len(chosen) < per_day:
-        by_seed = {pair[0]: pair for pair in rest}
-        for seed in rotate_seeds([pair[0] for pair in rest], offset, per_day - len(chosen)):
-            pair = by_seed.get(seed)
-            if pair is None or pair[0] in seen:
+    take(fun)
+    if offset % FAITH_EVERY_N_DAYS == 0:
+        take(faith)
+    filler = [pair for pair in (*identity, *fun) if pair[0] not in seen]
+    if filler and len(chosen) < per_day:
+        start = offset % len(filler)
+        ordered = filler[start:] + filler[:start]
+        for pair in ordered:
+            if len(chosen) >= per_day:
+                break
+            if pair[0] in seen:
                 continue
             chosen.append(pair)
             seen.add(pair[0])

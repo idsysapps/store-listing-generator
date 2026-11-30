@@ -192,15 +192,17 @@ class TestSellabilityNamesABuyer:
 
         assert "one buyer" in rules
         assert "lockup" in rules
-        assert "devotion" in rules
+        assert "having fun" in rules
+        assert "only for a seed that is already a devotion" in rules
         for word in SEASONAL_WORDS:
             assert not re.search(rf"\b{re.escape(word)}\b", rules), word
 
-    def test_the_diversity_rules_name_trades_and_devotions(self) -> None:
+    def test_the_diversity_rules_keep_fun_ahead_of_a_devotion(self) -> None:
         rules = DIVERSITY_RULES.lower()
 
         assert "trades" in rules
-        assert "devotions" in rules
+        assert "pets" in rules
+        assert "a devotion stays on a devotion seed" in rules
         for word in SEASONAL_WORDS:
             assert not re.search(rf"\b{re.escape(word)}\b", rules), word
 

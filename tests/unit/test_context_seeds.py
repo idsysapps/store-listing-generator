@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 
 from store_listing.orchestration.context_seeds import (
     EVERGREEN_SEED_RULES,
+    FUN_THEMES,
     SEASONAL_SEED_RULES,
     get_evergreen_seeds_to_inject,
     get_seeds_to_inject,
@@ -220,14 +221,19 @@ class TestInjectSeasonalSeeds:
 
 
 class TestEvergreenReserve:
-    def test_each_day_reserves_faith_and_an_identity(self) -> None:
+    def test_each_day_is_mostly_fun_and_faith_is_occasional(self) -> None:
         identity = {"family", "hobbies", "trades"}
         day = date(2026, 3, 1)
-        for _ in range(14):
+        faith_days = 0
+        for _ in range(16):
             themes = {theme for _, theme, _ in get_evergreen_seeds_to_inject(day, per_day=4)}
-            assert "faith" in themes
             assert themes & identity
+            assert themes & FUN_THEMES
+            assert len(themes & {"faith"}) <= 1
+            if "faith" in themes:
+                faith_days += 1
             day = date.fromordinal(day.toordinal() + 1)
+        assert faith_days == 4
 
     def test_off_brand_phrases_are_not_seeded(self) -> None:
         seeds = [seed for rule in SEASONAL_SEED_RULES.values() for seed in rule.seeds]
