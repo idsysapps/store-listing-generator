@@ -4,7 +4,9 @@ from datetime import date
 from unittest.mock import MagicMock
 
 from store_listing.orchestration.context_seeds import (
+    EVERGREEN_SEED_RULES,
     SEASONAL_SEED_RULES,
+    get_evergreen_seeds_to_inject,
     get_seeds_to_inject,
     get_upcoming_events,
     inject_seasonal_seeds,
@@ -66,10 +68,60 @@ class TestGetUpcomingEvents:
         halloween = next(e for e in events if e["name"] == "halloween")
         assert halloween["days_until"] == 10
 
-    def test_no_events_in_summer(self) -> None:
-        today = date(2026, 6, 20)
+    def test_no_events_on_a_quiet_day(self) -> None:
+        today = date(2026, 8, 10)
         events = get_upcoming_events(today)
         assert len(events) == 0
+
+    def test_halloween_opens_75_days_out(self) -> None:
+        events = get_upcoming_events(date(2026, 8, 20))
+        names = [event["name"] for event in events]
+        assert "halloween" in names
+
+    def test_christmas_opens_75_days_out(self) -> None:
+        events = get_upcoming_events(date(2026, 10, 15))
+        names = [event["name"] for event in events]
+        assert "christmas" in names
+
+    def test_easter_2026_is_april_5(self) -> None:
+        events = get_upcoming_events(date(2026, 2, 1))
+        easter = next(event for event in events if event["name"] == "easter")
+        assert easter["event_date"] == "2026-04-05"
+
+    def test_easter_2027_is_march_28(self) -> None:
+        events = get_upcoming_events(date(2027, 2, 1))
+        easter = next(event for event in events if event["name"] == "easter")
+        assert easter["event_date"] == "2027-03-28"
+
+    def test_ash_wednesday_is_forty_six_days_before_easter(self) -> None:
+        events = get_upcoming_events(date(2026, 2, 10))
+        ash = next(event for event in events if event["name"] == "ash_wednesday")
+        assert ash["event_date"] == "2026-02-18"
+
+    def test_thanksgiving_2026_is_the_fourth_thursday(self) -> None:
+        events = get_upcoming_events(date(2026, 11, 1))
+        thanksgiving = next(event for event in events if event["name"] == "thanksgiving")
+        assert thanksgiving["event_date"] == "2026-11-26"
+
+    def test_independence_day_is_in_the_june_window(self) -> None:
+        events = get_upcoming_events(date(2026, 6, 20))
+        names = [event["name"] for event in events]
+        assert "independence_day" in names
+
+    def test_graduation_is_in_the_may_window(self) -> None:
+        events = get_upcoming_events(date(2026, 5, 10))
+        names = [event["name"] for event in events]
+        assert "graduation" in names
+
+    def test_all_saints_is_in_the_october_window(self) -> None:
+        events = get_upcoming_events(date(2026, 10, 15))
+        names = [event["name"] for event in events]
+        assert "all_saints" in names
+
+    def test_guadalupe_is_in_the_november_window(self) -> None:
+        events = get_upcoming_events(date(2026, 11, 20))
+        names = [event["name"] for event in events]
+        assert "guadalupe" in names
 
 
 class TestGetSeedsToInject:
@@ -90,7 +142,7 @@ class TestGetSeedsToInject:
         assert len(pairs) == 2
 
     def test_empty_when_no_events(self) -> None:
-        today = date(2026, 6, 20)
+        today = date(2026, 8, 10)
         pairs = get_seeds_to_inject(today)
         assert pairs == []
 
@@ -136,7 +188,7 @@ class TestInjectSeasonalSeeds:
     def test_no_events_returns_zero(self) -> None:
         db = MagicMock()
 
-        result = inject_seasonal_seeds(db, today=date(2026, 6, 20))
+        result = inject_seasonal_seeds(db, today=date(2026, 8, 10))
 
         assert result["injected"] == 0
         assert result["events"] == []
@@ -165,3 +217,36 @@ class TestInjectSeasonalSeeds:
         assert kwargs["origin"] == "calendar"
         assert kwargs["theme"] == "halloween"
         assert kwargs["seasonal_window_end"] == date(2026, 10, 31)
+
+
+class TestEvergreenReserve:
+    def test_each_day_reserves_faith_and_an_identity(self) -> None:
+        identity = {"family", "hobbies", "trades"}
+        day = date(2026, 3, 1)
+        for _ in range(14):
+            themes = {theme for _, theme, _ in get_evergreen_seeds_to_inject(day, per_day=4)}
+            assert "faith" in themes
+            assert themes & identity
+            day = date.fromordinal(day.toordinal() + 1)
+
+    def test_off_brand_phrases_are_not_seeded(self) -> None:
+        seeds = [seed for rule in SEASONAL_SEED_RULES.values() for seed in rule.seeds]
+        seeds.extend(seed for rule in EVERGREEN_SEED_RULES.values() for seed in rule.seeds)
+        blob = " ".join(seeds)
+        for phrase in (
+            "hangover",
+            "galentine",
+            "anti valentine",
+            "dad bod",
+            "plant mom",
+            "witch humor",
+            "mental health",
+            " mug",
+            " sticker",
+            " hoodie",
+        ):
+            assert phrase not in blob
+
+    def test_the_faith_list_is_a_standing_theme(self) -> None:
+        assert "faith" in EVERGREEN_SEED_RULES
+        assert "catholic mom shirt" in EVERGREEN_SEED_RULES["faith"].seeds

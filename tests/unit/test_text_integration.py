@@ -1008,10 +1008,10 @@ class TestTheStoredPlan:
         )
 
         stored = db.insert_design_brief.call_args.kwargs
-        assert stored["text_plan"]["method"] == "carved"
-        assert stored["scene_description"] == (
-            "a quiet graveyard with a blank headstone in the mist"
-        )
+        # The lockup draws the lines. A carrier plan is not kept on top of it.
+        assert stored["text_plan"] is None
+        assert stored["silhouette"] == "collegiate_arch"
+        assert "headstone" in stored["scene_description"]
 
 
 class TestTheReplan:

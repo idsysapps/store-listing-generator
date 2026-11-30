@@ -42,9 +42,10 @@ def _seed(
 class TestCalendarInjection:
     def test_only_a_few_seeds_per_event_are_injected(self) -> None:
         pairs = get_seeds_to_inject(date(2026, 10, 20), per_event=3)
+        halloween = [pair for pair in pairs if pair[1] == "halloween"]
 
-        assert len(pairs) == 3
-        assert all(event == "halloween" for _, event in pairs)
+        assert len(halloween) == 3
+        assert any(event == "christmas" for _, event in pairs)
 
     def test_the_injected_seeds_rotate_between_days(self) -> None:
         first = [seed for seed, _ in get_seeds_to_inject(date(2026, 10, 20), per_event=3)]

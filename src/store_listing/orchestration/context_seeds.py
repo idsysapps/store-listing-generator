@@ -12,8 +12,9 @@ The evergreen themes are the counterpart: they are always in season.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final, Protocol
 
 from store_listing.orchestration.content_scope import excluded_theme
@@ -33,9 +34,10 @@ SEASONAL_EVENT_THEME: Final[str] = "seasonal_event"
 
 @dataclass(frozen=True)
 class SeasonalRule:
-    date: tuple[int, int]  # (month, day)
+    date: tuple[int, int] | None  # (month, day); None when occurrence computes it
     inject_days_before: int
     seeds: list[str]
+    occurrence: Callable[[int], date] | None = None
 
 
 @dataclass(frozen=True)
@@ -44,69 +46,95 @@ class EvergreenRule:
     seeds: list[str]
 
 
+def easter_sunday(year: int) -> date:
+    """Western Easter, Anonymous Gregorian computus."""
+    age = year % 19
+    century = year // 100
+    year_in_century = year % 100
+    century_leap = century // 4
+    century_remainder = century % 4
+    leap_correction = (century + 8) // 25
+    century_correction = (century - leap_correction + 1) // 3
+    epact = (19 * age + century - century_leap - century_correction + 15) % 30
+    year_leap = year_in_century // 4
+    year_remainder = year_in_century % 4
+    weekday = (32 + 2 * century_remainder + 2 * year_leap - epact - year_remainder) % 7
+    offset = (age + 11 * epact + 22 * weekday) // 451
+    month = (epact + weekday - 7 * offset + 114) // 31
+    day = ((epact + weekday - 7 * offset + 114) % 31) + 1
+    return date(year, month, day)
+
+
+def thanksgiving_date(year: int) -> date:
+    """The fourth Thursday of November."""
+    first = date(year, 11, 1)
+    offset = (3 - first.weekday()) % 7
+    return date(year, 11, 1 + offset + 21)
+
+
 SEASONAL_SEED_RULES: Final[dict[str, SeasonalRule]] = {
     "halloween": SeasonalRule(
         date=(10, 31),
-        inject_days_before=45,
+        inject_days_before=75,
         seeds=[
             "halloween costume shirt",
-            "spooky mug",
-            "trick or treat bag",
-            "halloween sweatshirt",
-            "witch humor shirt",
-            "skeleton design",
-            "pumpkin everything",
-            "halloween gift",
+            "skeleton shirt",
+            "trick or treat shirt",
+            "pumpkin shirt",
+            "ghost shirt",
+            "halloween family shirt",
+            "jack o lantern shirt",
+            "halloween gift shirt",
         ],
     ),
     "christmas": SeasonalRule(
         date=(12, 25),
-        inject_days_before=60,
+        inject_days_before=75,
         seeds=[
-            "ugly christmas sweater",
-            "christmas mug",
-            "stocking stuffer",
-            "holiday gift shirt",
-            "santa humor",
+            "nativity shirt",
+            "christmas family shirt",
+            "christmas eve shirt",
+            "santa shirt",
             "elf shirt",
-            "christmas family matching",
-            "gift for mom christmas",
+            "ugly christmas shirt",
+            "christmas gift shirt",
+            "midnight mass shirt",
         ],
     ),
     "valentines_day": SeasonalRule(
         date=(2, 14),
         inject_days_before=30,
         seeds=[
-            "valentines gift for him",
-            "valentines gift for her",
-            "funny valentine shirt",
+            "valentines shirt for him",
+            "valentines shirt for her",
+            "husband and wife shirt",
             "couples matching shirt",
-            "anti valentines day mug",
-            "galentines day",
+            "funny valentine shirt",
+            "sweetheart shirt",
         ],
     ),
     "mothers_day": SeasonalRule(
         date=(5, 11),
         inject_days_before=30,
         seeds=[
-            "mothers day gift",
+            "mothers day shirt",
             "best mom shirt",
-            "mom humor mug",
+            "mom humor shirt",
             "funny mom shirt",
-            "mama bear",
-            "plant mom",
+            "girl mom shirt",
+            "grandma shirt",
         ],
     ),
     "fathers_day": SeasonalRule(
         date=(6, 15),
         inject_days_before=30,
         seeds=[
-            "fathers day gift",
+            "fathers day shirt",
             "best dad shirt",
-            "dad humor mug",
+            "dad humor shirt",
             "funny dad shirt",
-            "grill dad",
-            "dad bod shirt",
+            "grill dad shirt",
+            "fishing dad shirt",
         ],
     ),
     "back_to_school": SeasonalRule(
@@ -114,10 +142,10 @@ SEASONAL_SEED_RULES: Final[dict[str, SeasonalRule]] = {
         inject_days_before=30,
         seeds=[
             "teacher shirt",
-            "first day of school",
-            "school bus design",
-            "teacher appreciation",
-            "funny teacher mug",
+            "first day of school shirt",
+            "school bus shirt",
+            "teacher appreciation shirt",
+            "third grade teacher shirt",
         ],
     ),
     "super_bowl": SeasonalRule(
@@ -125,51 +153,142 @@ SEASONAL_SEED_RULES: Final[dict[str, SeasonalRule]] = {
         inject_days_before=21,
         seeds=[
             "game day shirt",
-            "football party",
-            "super bowl snacks humor",
-            "football sunday",
+            "football party shirt",
+            "football sunday shirt",
             "tailgate shirt",
+            "football family shirt",
+        ],
+    ),
+    "ash_wednesday": SeasonalRule(
+        date=None,
+        inject_days_before=30,
+        seeds=[
+            "ash wednesday shirt",
+            "lent shirt",
+            "memento mori shirt",
+            "prayer and fasting shirt",
+        ],
+        occurrence=lambda year: easter_sunday(year) - timedelta(days=46),
+    ),
+    "easter": SeasonalRule(
+        date=None,
+        inject_days_before=75,
+        seeds=[
+            "he is risen shirt",
+            "easter family shirt",
+            "easter sunday shirt",
+            "resurrection shirt",
+            "easter lily shirt",
+        ],
+        occurrence=easter_sunday,
+    ),
+    "thanksgiving": SeasonalRule(
+        date=None,
+        inject_days_before=45,
+        seeds=[
+            "thanksgiving shirt",
+            "grateful shirt",
+            "thanksgiving family shirt",
+            "thanksgiving dinner shirt",
+        ],
+        occurrence=thanksgiving_date,
+    ),
+    "independence_day": SeasonalRule(
+        date=(7, 4),
+        inject_days_before=45,
+        seeds=[
+            "fourth of july shirt",
+            "fireworks shirt",
+            "independence day family shirt",
+            "backyard cookout shirt",
+        ],
+    ),
+    "graduation": SeasonalRule(
+        date=(6, 1),
+        inject_days_before=45,
+        seeds=[
+            "graduation shirt",
+            "graduate shirt",
+            "proud graduate shirt",
+            "graduation gift shirt",
+        ],
+    ),
+    "all_saints": SeasonalRule(
+        date=(11, 1),
+        inject_days_before=30,
+        seeds=[
+            "all saints shirt",
+            "all saints day shirt",
+            "communion of saints shirt",
+            "patron saint shirt",
+        ],
+    ),
+    "guadalupe": SeasonalRule(
+        date=(12, 12),
+        inject_days_before=30,
+        seeds=[
+            "our lady of guadalupe shirt",
+            "guadalupe shirt",
+            "virgen de guadalupe shirt",
+            "roses of guadalupe shirt",
         ],
     ),
 }
 
 # Standing themes. They are not tied to a date, so they are always in
 # season and they keep the pool from being nothing but a holiday.
+# One of these is reserved every day, with the faith seed. The rest of the
+# daily pick rotates through the other standing themes.
+IDENTITY_THEMES: Final[frozenset[str]] = frozenset({"family", "hobbies", "trades"})
+
 EVERGREEN_SEED_RULES: Final[dict[str, EvergreenRule]] = {
+    "faith": EvergreenRule(
+        theme="faith",
+        seeds=[
+            "catholic mom shirt",
+            "catholic dad shirt",
+            "st joseph shirt",
+            "sacred heart shirt",
+            "rosary shirt",
+            "first communion shirt",
+            "confirmation gift shirt",
+            "baptism shirt",
+        ],
+    ),
     "pets": EvergreenRule(
         theme="pets",
         seeds=[
             "dog mom shirt",
-            "cat lover mug",
-            "pet parent gift",
-            "cute pet sticker",
+            "dog dad shirt",
+            "cat lover shirt",
+            "puppy parent shirt",
         ],
     ),
     "careers": EvergreenRule(
         theme="careers",
         seeds=[
             "nurse shirt",
-            "office humor mug",
-            "work from home hoodie",
-            "first responder gift",
+            "office humor shirt",
+            "work from home shirt",
+            "first responder shirt",
         ],
     ),
     "hobbies": EvergreenRule(
         theme="hobbies",
         seeds=[
-            "crochet hobby shirt",
+            "crochet shirt",
             "pickleball shirt",
-            "fishing gift",
-            "golf lover mug",
+            "fishing shirt",
+            "golf shirt",
         ],
     ),
     "family": EvergreenRule(
         theme="family",
         seeds=[
             "family matching shirt",
-            "grandparent gift",
-            "sibling reunion shirt",
-            "new parent gift",
+            "grandparent shirt",
+            "sibling shirt",
+            "new dad shirt",
         ],
     ),
     "wellness": EvergreenRule(
@@ -177,53 +296,62 @@ EVERGREEN_SEED_RULES: Final[dict[str, EvergreenRule]] = {
         seeds=[
             "yoga shirt",
             "run club shirt",
-            "mental health sticker",
-            "water bottle gift",
+            "rest day shirt",
+            "morning walk shirt",
         ],
     ),
     "food": EvergreenRule(
         theme="food",
         seeds=[
-            "coffee lover mug",
+            "coffee lover shirt",
             "baking shirt",
-            "spice lover sticker",
-            "meal prep shirt",
+            "sourdough shirt",
+            "home cook shirt",
         ],
     ),
     "outdoors": EvergreenRule(
         theme="outdoors",
         seeds=[
             "hiking shirt",
-            "camping sticker",
-            "national park mug",
-            "fishing rod shirt",
+            "camping shirt",
+            "national park shirt",
+            "trail shirt",
         ],
     ),
     "sarcasm": EvergreenRule(
         theme="sarcasm",
         seeds=[
             "sarcastic shirt",
-            "introvert mug",
-            "chatty shirt",
-            "hangover shirt",
+            "introvert shirt",
+            "bookworm shirt",
+            "one more cup shirt",
         ],
     ),
     "sports": EvergreenRule(
         theme="sports",
         seeds=[
-            "bowling night shirt",
+            "bowling shirt",
             "5k finisher shirt",
-            "softball league shirt",
-            "golf gift",
+            "softball shirt",
+            "marathon shirt",
         ],
     ),
     "home": EvergreenRule(
         theme="home",
         seeds=[
-            "houseplant lover mug",
-            "kitchen gift",
-            "organized home sticker",
-            "cozy blanket slogan",
+            "houseplant shirt",
+            "kitchen shirt",
+            "cozy home shirt",
+            "pantry shirt",
+        ],
+    ),
+    "trades": EvergreenRule(
+        theme="trades",
+        seeds=[
+            "electrician shirt",
+            "carpenter shirt",
+            "plumber shirt",
+            "welder shirt",
         ],
     ),
 }
@@ -237,21 +365,33 @@ def _event_date(today: date, month: int, day: int) -> date:
     return target
 
 
-def _days_until(today: date, month: int, day: int) -> int:
-    return (_event_date(today, month, day) - today).days
+def _occurrence_date(today: date, rule: SeasonalRule) -> date:
+    """The next date of a rule, including a movable feast."""
+    if rule.occurrence is not None:
+        target = rule.occurrence(today.year)
+        if (target - today).days < -30:
+            target = rule.occurrence(today.year + 1)
+        return target
+    if rule.date is None:
+        raise ValueError("a seasonal rule needs a date or an occurrence")
+    return _event_date(today, rule.date[0], rule.date[1])
+
+
+def _days_until(today: date, rule: SeasonalRule) -> int:
+    return (_occurrence_date(today, rule) - today).days
 
 
 def get_upcoming_events(today: date) -> list[dict[str, Any]]:
     events = []
     for name, rule in SEASONAL_SEED_RULES.items():
-        days = _days_until(today, rule.date[0], rule.date[1])
+        days = _days_until(today, rule)
         if 0 <= days <= rule.inject_days_before:
             events.append(
                 {
                     "name": name,
                     "days_until": days,
                     "seeds": rule.seeds,
-                    "event_date": _event_date(today, rule.date[0], rule.date[1]).isoformat(),
+                    "event_date": _occurrence_date(today, rule).isoformat(),
                 }
             )
     return events
@@ -286,14 +426,52 @@ def get_evergreen_seeds_to_inject(
     today: date,
     per_day: int = EVERGREEN_SEEDS_PER_DAY,
 ) -> list[tuple[str, str, str]]:
-    """The standing theme seeds to inject today: (seed, theme, rule name)."""
-    pairs: list[tuple[str, str, str]] = []
-    for name, rule in EVERGREEN_SEED_RULES.items():
-        for seed in rule.seeds:
-            pairs.append((seed, rule.theme, name))
+    """The standing theme seeds to inject today: (seed, theme, rule name).
 
-    chosen = set(rotate_seeds([pair[0] for pair in pairs], today.toordinal(), per_day))
-    return [pair for pair in pairs if pair[0] in chosen]
+    One faith seed and one identity seed (family, hobby, or trade) are reserved.
+    The remaining slots rotate through the other themes, so a devotion is in
+    the pool every day without taking the whole pick.
+    """
+    faith: list[tuple[str, str, str]] = []
+    identity: list[tuple[str, str, str]] = []
+    rest: list[tuple[str, str, str]] = []
+    for name, rule in EVERGREEN_SEED_RULES.items():
+        if rule.theme == "faith":
+            bucket = faith
+        elif rule.theme in IDENTITY_THEMES:
+            bucket = identity
+        else:
+            bucket = rest
+        for seed in rule.seeds:
+            bucket.append((seed, rule.theme, name))
+
+    if per_day <= 0:
+        return []
+
+    offset = today.toordinal()
+    chosen: list[tuple[str, str, str]] = []
+    seen: set[str] = set()
+
+    def take(pool: list[tuple[str, str, str]]) -> None:
+        if not pool or len(chosen) >= per_day:
+            return
+        pair = pool[offset % len(pool)]
+        if pair[0] in seen:
+            return
+        chosen.append(pair)
+        seen.add(pair[0])
+
+    take(faith)
+    take(identity)
+    if rest and len(chosen) < per_day:
+        by_seed = {pair[0]: pair for pair in rest}
+        for seed in rotate_seeds([pair[0] for pair in rest], offset, per_day - len(chosen)):
+            pair = by_seed.get(seed)
+            if pair is None or pair[0] in seen:
+                continue
+            chosen.append(pair)
+            seen.add(pair[0])
+    return chosen
 
 
 class CurationDBClient(Protocol):
@@ -340,7 +518,7 @@ def inject_seasonal_seeds(
             candidate_id=None,
             origin=ORIGIN_CALENDAR,
             theme=event_name,
-            seasonal_window_end=_event_date(today, rule.date[0], rule.date[1]),
+            seasonal_window_end=_occurrence_date(today, rule),
         )
         if result is not None:
             injected += 1

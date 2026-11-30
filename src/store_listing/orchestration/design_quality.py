@@ -157,17 +157,28 @@ class QualityMetrics:
     coverage: float
     light_fill: float
     near_white_border: float
+    # Share of the canvas width the ink occupies. A chest lockup is wide.
+    # A tiny centred blob is not, even when its ink percentage is similar.
+    span: float = 0.0
 
     @property
-    def rank(self) -> tuple[float, float, float, float, float, float]:
-        """Lower is better: placement first, then print defects."""
-        coverage_penalty = abs(self.coverage - 0.22) + max(0.0, self.coverage - 0.55)
+    def rank(self) -> tuple[float, float, float, float, float, float, float, float]:
+        """Lower is better: placement first, then a wide lockup over a speck.
+
+        Ink is penalised only once it becomes a plastic plate. A sparse
+        target is not a goal: the shirt shows through the letters of a
+        lockup that still fills the chest.
+        """
+        empty_penalty = 0.0 if self.coverage >= MIN_COVERAGE else 1.0
+        ink_penalty = max(0.0, self.coverage - 0.55)
         return (
             round(self.text_overlap, 2),
             self.magenta_fraction,
-            coverage_penalty,
+            empty_penalty,
             self.light_fill,
             self.near_white_border,
+            ink_penalty,
+            -round(self.span, 4),
             -(self.contrast or 0.0),
         )
 
@@ -231,6 +242,7 @@ def image_metrics(data: bytes) -> QualityMetrics:
         coverage=float(opaque.sum() / opaque.size),
         light_fill=float(crop_light.sum() / max(1, int(crop_opaque.sum()))),
         near_white_border=_near_white_border(values, bbox),
+        span=(right - left) / max(1, values.shape[1]),
     )
 
 

@@ -151,3 +151,38 @@ def test_choose_best_prefers_a_clean_cutout_over_a_solid_light_fill() -> None:
     )
 
     assert choose_best([sticker, clean]).name == "clean"
+
+
+def test_choose_best_prefers_a_wide_lockup_over_a_small_blob() -> None:
+    wide = Candidate(
+        name="wide",
+        raw_bytes=b"",
+        transparent_bytes=b"",
+        metrics=QualityMetrics(10.0, 0.0, 0.0, 0.30, 0.1, 0.0, span=0.8),
+    )
+    tiny = Candidate(
+        name="tiny",
+        raw_bytes=b"",
+        transparent_bytes=b"",
+        metrics=QualityMetrics(10.0, 0.0, 0.0, 0.20, 0.1, 0.0, span=0.15),
+    )
+
+    assert choose_best([tiny, wide]).name == "wide"
+
+
+def test_a_solid_plate_still_loses_to_an_open_lockup() -> None:
+    plate = Candidate(
+        name="plate",
+        raw_bytes=b"",
+        transparent_bytes=b"",
+        metrics=QualityMetrics(10.0, 0.0, 0.0, 0.9, 0.1, 0.0, span=1.0),
+    )
+    lockup = Candidate(
+        name="lockup",
+        raw_bytes=b"",
+        transparent_bytes=b"",
+        metrics=QualityMetrics(10.0, 0.0, 0.0, 0.35, 0.1, 0.0, span=0.75),
+    )
+
+    assert choose_best([plate, lockup]).name == "lockup"
+    assert any("opaque" in issue for issue in plate.metrics.issues)

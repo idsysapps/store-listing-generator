@@ -129,12 +129,19 @@ class BriefMix:
 # is deliberately absent: those words show up in evergreen seeds too.
 _EVENT_TOKENS: Final[dict[str, tuple[str, ...]]] = {
     "halloween": ("halloween", "spooky", "pumpkin", "witch", "skeleton", "trick or treat"),
-    "christmas": ("christmas", "xmas", "santa", "elf", "stocking", "ugly sweater"),
+    "christmas": ("christmas", "xmas", "santa", "elf", "stocking", "ugly sweater", "nativity"),
     "valentines_day": ("valentine", "galentine", "couples matching"),
     "mothers_day": ("mother's day", "mothers day", "mama bear", "plant mom", "best mom"),
     "fathers_day": ("father's day", "fathers day", "dad humor", "dad bod", "best dad", "grill dad"),
     "back_to_school": ("teacher", "back to school", "first day of school", "school bus"),
     "super_bowl": ("super bowl", "game day", "football", "tailgate"),
+    "ash_wednesday": ("ash wednesday", "lent", "memento mori"),
+    "easter": ("easter", "he is risen", "resurrection"),
+    "thanksgiving": ("thanksgiving",),
+    "independence_day": ("fourth of july", "independence day", "fireworks"),
+    "graduation": ("graduation", "graduate"),
+    "all_saints": ("all saints", "patron saint"),
+    "guadalupe": ("guadalupe",),
 }
 
 # The starter seeds are evergreen by definition, so they never carry a theme
