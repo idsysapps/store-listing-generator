@@ -541,6 +541,25 @@ def apply_silhouette(brief: Any, silhouette_id: str) -> Any:
         kicker = None
         subtitle = None
         footer = None
+    elif spec.layout_type == "text_only" and not any((headline, tagline, kicker, subtitle, footer)):
+        # A stack with no lines has nothing to print. The concept is the picture.
+        idea = getattr(brief, "concept", None)
+        if isinstance(idea, str) and idea.strip():
+            return replace(
+                brief,
+                silhouette=None,
+                copy_mode=NO_TEXT,
+                layout_type="full_bleed",
+                headline_text=None,
+                tagline_text=None,
+                kicker_text=None,
+                subtitle_text=None,
+                footer_text=None,
+                stacked_kicker=None,
+                scene_description=idea.strip(),
+                text_plan=None,
+            )
+        scene = None
     elif spec.layout_type == "text_only":
         scene = None
     else:
