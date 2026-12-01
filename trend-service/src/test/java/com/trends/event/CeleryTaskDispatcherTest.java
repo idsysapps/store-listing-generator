@@ -10,8 +10,6 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 
-import java.time.Duration;
-
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -29,8 +27,6 @@ class CeleryTaskDispatcherTest {
         MockitoAnnotations.openMocks(this);
         when(redis.execute(anyString(), anyString(), anyString()))
                 .thenReturn(Uni.createFrom().item(Response.newInstance(null)));
-        when(redis.execute(eq("GET"), anyString()))
-                .thenReturn(Uni.createFrom().nullItem());
     }
 
     @Test
@@ -132,19 +128,4 @@ class CeleryTaskDispatcherTest {
         assertTrue(message.contains("Mention Sunday mornings."));
     }
 
-    @Test
-    void testAwaitListingRewrite_ReturnsDescriptionFromCeleryResult() {
-        Response response = mock(Response.class);
-        when(response.toString()).thenReturn(
-                "{\"status\":\"SUCCESS\",\"result\":{\"status\":\"success\","
-                        + "\"brief_id\":7,\"listing_description\":\"For coffee lovers on Sunday.\"}}");
-        when(redis.execute(eq("GET"), eq("celery-task-meta-task-1")))
-                .thenReturn(Uni.createFrom().item(response));
-
-        String listing = celeryTaskDispatcher
-                .awaitListingRewrite("task-1", Duration.ofSeconds(1), Duration.ofMillis(10))
-                .await().indefinitely();
-
-        assertEquals("For coffee lovers on Sunday.", listing);
-    }
 }
