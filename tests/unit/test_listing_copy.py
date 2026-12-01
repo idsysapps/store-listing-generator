@@ -8,14 +8,18 @@ picture.
 from __future__ import annotations
 
 import json
+from io import BytesIO
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from PIL import Image
 
 from store_listing.orchestration.design_briefs import DesignBrief
 from store_listing.orchestration.listing_copy import (
     ListingCopy,
+    ListingImageWriter,
     build_listing_copy_entries,
     build_listing_copy_prompt,
     fallback_listing_description,
@@ -95,6 +99,7 @@ class TestEntries:
 
         assert "scene" not in entry
         assert "scene_description" not in entry
+        assert "visual_style" not in entry
 
 
 class TestPrompt:
@@ -380,3 +385,57 @@ def test_listing_copy_dataclass_holds_the_index_and_text() -> None:
 
     assert copy.index == 1
     assert copy.description.startswith("A white")
+
+
+def _png() -> bytes:
+    image = Image.new("RGB", (16, 16), (255, 255, 255))
+    raw = BytesIO()
+    image.save(raw, format="PNG")
+    return raw.getvalue()
+
+
+def _vision(content: str) -> MagicMock:
+    client = MagicMock()
+    client.chat.completions.create.return_value = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content=content))]
+    )
+    return client
+
+
+class TestListingFromThePrint:
+    def test_the_description_uses_the_words_visible_on_the_print(self) -> None:
+        description = (
+            "For siblings: the words Siblings and Always. Wear it when the family "
+            "is together or give it to a brother or a sister."
+        )
+        client = _vision(description)
+        writer = ListingImageWriter(client=client, model="vision")
+
+        result = writer.describe(
+            _png(),
+            {
+                "silhouette": "dictionary",
+                "layout_type": "text_only",
+                "headline_text": "Siblings",
+                "tagline_text": "Always",
+            },
+        )
+
+        assert result == description
+        prompt = client.chat.completions.create.call_args.kwargs["messages"][0]["content"][0][
+            "text"
+        ]
+        assert "Siblings" in prompt
+        assert "Always" in prompt
+        assert "dictionary" in prompt
+
+    def test_an_invented_picture_reading_is_not_used(self) -> None:
+        client = _vision(
+            "This illustration shows a boy and a girl sharing a lollipop. "
+            "Wear it to a family gathering or give it to a sibling."
+        )
+        writer = ListingImageWriter(client=client, model="vision")
+
+        assert (
+            writer.describe(_png(), {"headline_text": "Siblings", "tagline_text": "Always"}) is None
+        )

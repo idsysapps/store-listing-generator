@@ -821,6 +821,43 @@ class TestTypographyOnlyDesigns:
         assert result["images_generated"] == 1
         comfyui.generate_image.assert_not_called()
 
+    def test_a_finished_print_rewrites_the_listing_from_the_image(self) -> None:
+        db = _mock_db_client(
+            briefs=[
+                _brief(
+                    product_type="dtf_apparel",
+                    layout_type="text_only",
+                    silhouette="dictionary",
+                    headline_text="Siblings",
+                    tagline_text="Always",
+                )
+            ]
+        )
+        writer = MagicMock()
+        writer.describe.return_value = (
+            "For siblings: the words Siblings and Always. Wear it when the family "
+            "is together or give it to a brother or a sister."
+        )
+
+        result = generate_images_for_briefs(
+            db_client=db,
+            comfyui_client=_comfyui_client(),
+            s3_client=MagicMock(),
+            bucket="test-bucket",
+            listing_writer=writer,
+        )
+
+        assert result["images_generated"] == 1
+        image_bytes, brief_row = writer.describe.call_args.args
+        assert isinstance(image_bytes, bytes)
+        assert brief_row["headline_text"] == "Siblings"
+        db.update_listing_description.assert_called_once()
+        _brief_id, stored, style = db.update_listing_description.call_args.args
+        assert "Siblings" in stored
+        assert "lollipop" not in stored.lower()
+        assert "Siblings" in style
+        assert "lollipop" not in style.lower()
+
     def test_a_typography_only_dtf_design_uploads_a_raw_and_a_transparent_file(self) -> None:
         db = _mock_db_client(
             briefs=[

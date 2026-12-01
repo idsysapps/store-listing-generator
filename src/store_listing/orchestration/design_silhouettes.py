@@ -34,6 +34,7 @@ __all__ = [
     "assign_batch_silhouettes",
     "drawn_roles",
     "plan_silhouette_slots",
+    "rendered_visual_style",
     "silhouette_for",
     "silhouette_rules",
 ]
@@ -500,10 +501,38 @@ def silhouette_rules() -> str:
             "- The lines of one silhouette are one phrase, read from the top line "
             "to the bottom line. A middle word belongs to that phrase."
         ),
+        (
+            "- The concept, the scene, and visual_style follow that silhouette. "
+            "A text-only silhouette has no picture: scene_description is null and "
+            "visual_style names the lettering only. A pictorial silhouette's scene "
+            "is the one mark that silhouette draws."
+        ),
     ]
     for silhouette in SILHOUETTES.values():
         lines.append(f"- {silhouette.id}: {silhouette.copy_shape}.")
     return "\n".join(lines) + "\n"
+
+
+def rendered_visual_style(brief: Any) -> str:
+    """The print, from the lines and the scene the locked shirt will draw.
+
+    A type shirt sends lettering and no picture. The style note names those
+    lines. A pictorial shirt names the scene that is sent to the image model.
+    """
+    lines: list[str] = []
+    for field in ("kicker_text", "headline_text", "subtitle_text", "tagline_text", "footer_text"):
+        value = getattr(brief, field, None)
+        if isinstance(value, str) and value.strip():
+            lines.append(" ".join(value.split()))
+    scene = getattr(brief, "scene_description", None)
+    picture = " ".join(scene.split()).rstrip(".") if isinstance(scene, str) else ""
+    if getattr(brief, "layout_type", None) == "text_only" or not picture:
+        if lines:
+            return "Lettering only: " + " / ".join(lines) + "."
+        return "Lettering only."
+    if lines:
+        return f"{picture}. The words read: {' / '.join(lines)}."
+    return f"{picture}."
 
 
 def _line(brief: Any, field: str) -> str | None:
@@ -545,7 +574,7 @@ def apply_silhouette(brief: Any, silhouette_id: str) -> Any:
         # A stack with no lines has nothing to print. The concept is the picture.
         idea = getattr(brief, "concept", None)
         if isinstance(idea, str) and idea.strip():
-            return replace(
+            locked = replace(
                 brief,
                 silhouette=None,
                 copy_mode=NO_TEXT,
@@ -559,6 +588,7 @@ def apply_silhouette(brief: Any, silhouette_id: str) -> Any:
                 scene_description=idea.strip(),
                 text_plan=None,
             )
+            return replace(locked, visual_style=rendered_visual_style(locked))
         scene = None
     elif spec.layout_type == "text_only":
         scene = None
@@ -573,7 +603,7 @@ def apply_silhouette(brief: Any, silhouette_id: str) -> Any:
             break
     if font_family is None:
         font_family = family_for(preset, getattr(brief, "voice", None))
-    return replace(
+    locked = replace(
         brief,
         silhouette=silhouette_id,
         copy_mode=spec.copy_mode,
@@ -589,19 +619,34 @@ def apply_silhouette(brief: Any, silhouette_id: str) -> Any:
         scene_description=scene,
         text_plan=None,
     )
+    return replace(locked, visual_style=rendered_visual_style(locked))
 
 
-def assign_batch_silhouettes(briefs: Sequence[Any], batch_id: str = "") -> list[Any]:
+def assign_batch_silhouettes(
+    briefs: Sequence[Any],
+    batch_id: str = "",
+    *,
+    planned: int | None = None,
+) -> list[Any]:
     """The briefs with this batch's silhouette slots applied.
 
     A caption that is not a silhouette does not keep a kicker: nothing draws
     it. A hero keeps the kicker it already had.
+
+    ``planned`` is the slot count the prompt used. A brief remembers that
+    position in ``prompt_slot``, so a shorter survivor list does not deal a
+    new shape.
     """
     from store_listing.orchestration.copy_modes import TYPE_HERO
 
-    slots = plan_silhouette_slots(len(briefs), batch_id)
+    count = planned if planned is not None else len(briefs)
+    slots = plan_silhouette_slots(count, batch_id)
     assigned: list[Any] = []
-    for brief, slot in zip(briefs, slots, strict=True):
+    for index, brief in enumerate(briefs):
+        slot_index = getattr(brief, "prompt_slot", None)
+        if not isinstance(slot_index, int) or not 0 <= slot_index < len(slots):
+            slot_index = index if slots and index < len(slots) else 0
+        slot = slots[slot_index] if slots else None
         if slot:
             assigned.append(apply_silhouette(brief, slot))
             continue
