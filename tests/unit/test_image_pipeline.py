@@ -1692,6 +1692,41 @@ class TestArtworkGate:
         assert result["images_generated"] == 1
         s3.put_object.assert_called()
 
+    def test_an_incomplete_collegiate_arch_is_not_printed(self) -> None:
+        # WEEKEND + SOFTBALL with no right flank must not ship.
+        db = _mock_db_client(
+            briefs=[
+                _brief(
+                    product_type="dtf_apparel",
+                    layout_type="emblem",
+                    silhouette="collegiate_arch",
+                    headline_text="SOFTBALL",
+                    kicker_text="WEEKEND",
+                    tagline_text=None,
+                    scene_description="one flat icon",
+                    style_preset="distressed_band_tee",
+                )
+            ]
+        )
+        comfyui = _comfyui_client()
+
+        result = generate_images_for_briefs(
+            db_client=db,
+            comfyui_client=comfyui,
+            s3_client=MagicMock(),
+            bucket="test-bucket",
+            text_validator=_validator(True),
+        )
+
+        assert result["images_generated"] == 0
+        assert result["errors"] == 1
+        comfyui.generate_qwen_image.assert_not_called()
+        comfyui.generate_image.assert_not_called()
+        db.update_brief_image_status.assert_called()
+        status = db.update_brief_image_status.call_args.kwargs
+        assert status["status"] == "needs_attention"
+        assert "tagline" in status["error"]
+
     def test_a_flat_icon_is_not_judged_as_a_product_photo(self) -> None:
         image = Image.new("RGB", (64, 64), (255, 0, 255))
         ImageDraw.Draw(image).rectangle((28, 28, 36, 36), fill=(20, 20, 80))
@@ -1703,7 +1738,9 @@ class TestArtworkGate:
                     product_type="dtf_apparel",
                     layout_type="emblem",
                     silhouette="collegiate_arch",
-                    headline_text="Snozzle",
+                    headline_text="SNOZZLE",
+                    kicker_text="WEEKEND",
+                    tagline_text="WARRIOR",
                     scene_description="one flat icon in two or three spot colours",
                     style_preset="distressed_band_tee",
                 )

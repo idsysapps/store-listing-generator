@@ -498,6 +498,36 @@ class TestThePlanner:
         assert planned[0].text_plan is None
         assert llm.calls == []
 
+    def test_a_silhouette_lockup_is_not_sent_to_the_planner(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("LLM_TEXT_PLAN", "true")
+        from dataclasses import replace
+
+        llm = _LLM(
+            {
+                "plans": [
+                    {
+                        "brief": 1,
+                        "method": "carved",
+                        "carrier": "headstone",
+                        "scene_description": "a blank headstone",
+                    }
+                ]
+            }
+        )
+        lockup = replace(
+            _brief(headline="SOFTBALL", tagline="WARRIOR", layout_type="emblem"),
+            silhouette="collegiate_arch",
+            kicker_text="WEEKEND",
+        )
+
+        planned = plan_batch_text_integration(llm, "test-model", [lockup])
+
+        assert planned[0].text_plan is None
+        assert planned[0].silhouette == "collegiate_arch"
+        assert llm.calls == []
+
     def test_a_failed_planner_keeps_the_brief(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("LLM_TEXT_PLAN", "true")
         llm = _LLM("not json")

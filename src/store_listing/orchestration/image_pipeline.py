@@ -61,6 +61,7 @@ from store_listing.orchestration.design_quality import (
 from store_listing.orchestration.design_silhouettes import (
     apply_silhouette,
     drawn_roles,
+    missing_required_lines,
     rendered_visual_style,
     silhouette_for,
 )
@@ -1133,6 +1134,16 @@ def _generate_single_brief(
     brief_id = brief_row["id"]
     is_dtf = brief_row["product_type"] == "dtf_apparel"
     copy_mode = brief.copy_mode
+
+    # A commercial lockup with a missing flank is unfinished. Do not print it
+    # and do not fall back to a type stack that hides the gap.
+    missing = missing_required_lines(brief)
+    if missing:
+        return _needs_attention(
+            db_client,
+            brief_id,
+            "silhouette is missing required lines: " + ", ".join(missing),
+        )
 
     # The typographic hero path is the only path where the image model draws
     # the words. It is opt-in: a brief has to be marked as a hero layout or

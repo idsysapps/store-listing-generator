@@ -1200,9 +1200,14 @@ def generate_design_briefs(
     # (issue #240).
     kept = assign_batch_devices(kept, batch_id)
 
+    # Lock the shirt the prompt asked for before copy review. Required flanks
+    # are then protected, and an incomplete lockup is dropped here.
+    kept = assign_batch_silhouettes(kept, batch_id, planned=MAX_BRIEFS)
+
     # The text is the part the buyer reads, so the model edits it before the
     # images are made. It can keep, drop or rewrite a line, and it decides
-    # whether the design stands alone without a tagline (issue #266).
+    # whether the design stands alone without a tagline (issue #266). A
+    # required flank on a lockup is never dropped.
     from store_listing.orchestration.copy_review import (
         copy_review_enabled,
         review_batch_copy,
@@ -1222,7 +1227,7 @@ def generate_design_briefs(
 
     # Now that the templates and devices are known, the model decides how the
     # words live in each design. It sees the whole batch and plans the mix; the
-    # code only checks the plan and renders it (issue #246).
+    # code only checks the plan and renders it (issue #246). Lockups skip this.
     kept = plan_batch_text_integration(llm_completions, model, kept)
 
     if dropped:
@@ -1257,10 +1262,6 @@ def generate_design_briefs(
         )
         for index, brief in enumerate(kept, start=1)
     ]
-
-    # Lock the shirt the prompt asked for before the listing is written. The
-    # style note then names the lines and the scene that will be rendered.
-    kept = assign_batch_silhouettes(kept, batch_id, planned=MAX_BRIEFS)
 
     # A placeholder until the print exists. The buyer description is rewritten
     # from the finished image (issue #297).
@@ -1387,6 +1388,7 @@ def _plan_entry_indexes(briefs: Sequence[DesignBrief]) -> list[int]:
         index
         for index, brief in enumerate(briefs)
         if brief.copy_mode != TYPE_HERO
+        and brief.silhouette is None
         and brief.layout_type not in HERO_LAYOUT_TYPES
         and resolve_template(brief.layout_type, brief.headline_text, brief.tagline_text)
         != "full_bleed"

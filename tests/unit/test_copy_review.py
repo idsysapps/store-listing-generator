@@ -8,6 +8,7 @@ is bad because of a word list.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -152,6 +153,19 @@ class TestBuildCopyReviewPrompt:
         assert "do not keep a tagline just because it names the occasion" in system
         assert "all souls day" in system
 
+    def test_names_required_flanks_on_a_collegiate_arch(self) -> None:
+        brief = replace(
+            _brief(headline="SOFTBALL", kicker="WEEKEND", tagline="WARRIOR"),
+            silhouette="collegiate_arch",
+            layout_type="emblem",
+        )
+        user = json.loads(build_copy_review_prompt([brief])[1]["content"])
+
+        assert user["briefs"][0]["silhouette"] == "collegiate_arch"
+        assert set(user["briefs"][0]["required_lines"]) == {"headline", "kicker", "tagline"}
+        system = build_copy_review_prompt([brief])[0]["content"].lower()
+        assert "never drop a required flank" in system
+
 
 class TestParseCopyReviewResponse:
     def test_reads_decisions(self) -> None:
@@ -217,6 +231,51 @@ class TestApplyCopyReviews:
 
         assert result[0].tagline_text is None
         assert result[0].headline_text == "NIGHT TRAIN"
+
+    def test_a_required_flank_is_not_dropped_on_a_collegiate_arch(self) -> None:
+        brief = _brief(
+            concept="Softball weekend warrior",
+            headline="SOFTBALL",
+            kicker="WEEKEND",
+            tagline="WARRIOR",
+            copy_mode="caption",
+        )
+        brief = replace(brief, silhouette="collegiate_arch", layout_type="emblem")
+        review = CopyReview(
+            index=1,
+            design_stands_alone=True,
+            headline=CopyBlockReview("keep"),
+            kicker=CopyBlockReview("keep"),
+            tagline=CopyBlockReview("drop", reason="The design stands alone."),
+        )
+
+        result = apply_copy_reviews([brief], [review])
+
+        assert result[0].tagline_text == "WARRIOR"
+        assert result[0].kicker_text == "WEEKEND"
+        assert result[0].headline_text == "SOFTBALL"
+        assert result[0].copy_mode == "caption"
+
+    def test_a_required_flank_keeps_its_words_when_a_rewrite_is_blank(self) -> None:
+        brief = _brief(
+            concept="Softball weekend warrior",
+            headline="SOFTBALL",
+            kicker="WEEKEND",
+            tagline="WARRIOR",
+            copy_mode="caption",
+        )
+        brief = replace(brief, silhouette="collegiate_arch", layout_type="emblem")
+        review = CopyReview(
+            index=1,
+            design_stands_alone=False,
+            headline=CopyBlockReview("keep"),
+            kicker=CopyBlockReview("keep"),
+            tagline=CopyBlockReview("rewrite", rewrite="  ", reason="blank"),
+        )
+
+        result = apply_copy_reviews([brief], [review])
+
+        assert result[0].tagline_text == "WARRIOR"
 
     def test_a_rewrite_replaces_the_tagline(self) -> None:
         brief = _brief()
