@@ -280,26 +280,16 @@ public class DesignBriefResolver {
         }
 
         String guidanceText = guidance == null ? "" : guidance.trim();
-        try {
-            String taskId = celeryTaskDispatcher
-                    .dispatchRegenerateListingDescription(briefId, guidanceText)
-                    .await().indefinitely();
-            String listingDescription = celeryTaskDispatcher
-                    .awaitListingRewrite(taskId)
-                    .await().indefinitely();
-            DesignBrief refreshed = designBriefRepository.findById((long) briefId);
-            if (refreshed == null) {
-                return null;
-            }
-            if (listingDescription != null && !listingDescription.isBlank()) {
-                refreshed.listingDescription = listingDescription;
-            }
-            return toSummary(refreshed);
-        } catch (RuntimeException error) {
-            Throwable cause = error.getCause() == null ? error : error.getCause();
-            String message = cause.getMessage() == null ? "Listing rewrite failed" : cause.getMessage();
-            throw new GraphQLException(message);
-        }
+        celeryTaskDispatcher
+                .dispatchRegenerateListingDescription(briefId, guidanceText)
+                .subscribe().with(
+                        taskId -> LOG.infof(
+                                "Dispatched listing rewrite for briefId=%d (taskId=%s)",
+                                briefId, taskId),
+                        error -> LOG.errorf(
+                                error, "Failed to dispatch listing rewrite for briefId=%d", briefId)
+                );
+        return toSummary(brief);
     }
 
     private void requireAuthentication() throws GraphQLException {
