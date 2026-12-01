@@ -19,6 +19,7 @@ import logging
 import os
 import random
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import replace
 from io import BytesIO
 from typing import Any
@@ -60,6 +61,7 @@ from store_listing.orchestration.design_quality import (
 from store_listing.orchestration.design_silhouettes import (
     apply_silhouette,
     drawn_roles,
+    rendered_visual_style,
     silhouette_for,
 )
 from store_listing.orchestration.design_templates import composition_for, resolve_template
@@ -463,6 +465,29 @@ def _retry_hint(brief: DesignBrief) -> str:
 # (brief row, lettering failure) -> a rewritten scene, or None when it cannot.
 BriefRewriter = Callable[[dict[str, Any], str], str | None]
 
+# The buyer description is written from the finished print. The writer is set
+# for one image task so every upload path can see it.
+_listing_writer: ContextVar[Any] = ContextVar("listing_writer", default=None)
+
+
+def _write_listing_from_print(
+    db_client: Any,
+    brief_row: dict[str, Any],
+    image_bytes: bytes | None,
+) -> None:
+    """Replace the buyer description with a reading of the print that was stored."""
+    writer = _listing_writer.get()
+    if writer is None or not image_bytes:
+        return
+    description = writer.describe(image_bytes, brief_row)
+    if not description:
+        return
+    update = getattr(db_client, "update_listing_description", None)
+    if update is None:
+        return
+    style = rendered_visual_style(_brief_for_render(brief_row))
+    update(int(brief_row["id"]), description, style)
+
 
 def generate_images_for_briefs(
     *,
@@ -478,6 +503,7 @@ def generate_images_for_briefs(
     hero_validator: StrictTextValidator | None = None,
     product_types: list[str] | None = None,
     brief_rewriter: BriefRewriter | None = None,
+    listing_writer: Any | None = None,
     status_publisher: Callable[[ImageStatus], None] | None = None,
     progress_client: Any | None = None,
 ) -> dict[str, Any]:
@@ -492,26 +518,29 @@ def generate_images_for_briefs(
     generated = 0
     errors = 0
     rewritten_brief_ids: set[int] = set()
-
-    for brief_row in briefs:
-        success, _ = _generate_best_candidate(
-            brief_row,
-            storage=storage,
-            comfyui_client=comfyui_client,
-            text_validator=text_validator,
-            artwork_validator=artwork_validator,
-            artwork_text_validator=artwork_text_validator,
-            hero_validator=hero_validator,
-            db_client=db_client,
-            brief_rewriter=brief_rewriter,
-            rewritten_brief_ids=rewritten_brief_ids,
-            status_publisher=status_publisher,
-            progress_client=progress_client,
-        )
-        if success:
-            generated += 1
-        else:
-            errors += 1
+    writer_token = _listing_writer.set(listing_writer)
+    try:
+        for brief_row in briefs:
+            success, _ = _generate_best_candidate(
+                brief_row,
+                storage=storage,
+                comfyui_client=comfyui_client,
+                text_validator=text_validator,
+                artwork_validator=artwork_validator,
+                artwork_text_validator=artwork_text_validator,
+                hero_validator=hero_validator,
+                db_client=db_client,
+                brief_rewriter=brief_rewriter,
+                rewritten_brief_ids=rewritten_brief_ids,
+                status_publisher=status_publisher,
+                progress_client=progress_client,
+            )
+            if success:
+                generated += 1
+            else:
+                errors += 1
+    finally:
+        _listing_writer.reset(writer_token)
 
     logger.info("Image pipeline: generated=%d, errors=%d", generated, errors)
     return {"status": "success", "images_generated": generated, "errors": errors}
@@ -569,6 +598,7 @@ def _upload_text_only(
         image_key_raw=keys["raw"],
         image_key_transparent=keys.get("transparent"),
     )
+    _write_listing_from_print(db_client, brief_row, transparent_bytes or raw_bytes)
     return True, None
 
 
@@ -669,6 +699,7 @@ def _generate_typographic_hero_brief(
         image_key_raw=keys["raw"],
         image_key_transparent=keys.get("transparent"),
     )
+    _write_listing_from_print(db_client, brief_row, raw_bytes)
     return True, None
 
 
@@ -815,6 +846,7 @@ def _generate_gated_hero(
         image_key_raw=keys["raw"],
         image_key_transparent=keys.get("transparent"),
     )
+    _write_listing_from_print(db_client, brief_row, best.transparent_bytes or best.raw_bytes)
     return True, None
 
 
@@ -934,6 +966,7 @@ def _generate_model_text_brief(
             image_key_raw=keys["raw"],
             image_key_transparent=keys.get("transparent"),
         )
+        _write_listing_from_print(db_client, brief_row, transparent_bytes or raw_bytes)
         return True, None
 
     return False, last_error
@@ -1497,6 +1530,7 @@ def _generate_single_brief(
         image_key_raw=keys["raw"],
         image_key_transparent=keys.get("transparent"),
     )
+    _write_listing_from_print(db_client, brief_row, transparent_bytes or raw_bytes)
     return True, None
 
 
@@ -1631,6 +1665,7 @@ def _generate_best_candidate(
         image_key_raw=keys["raw"],
         image_key_transparent=keys.get("transparent"),
     )
+    _write_listing_from_print(db_client, brief_row, best.transparent_bytes or best.raw_bytes)
     return finish(True, None)
 
 
@@ -1647,6 +1682,7 @@ def generate_image_for_brief(
     artwork_text_validator: ArtworkTextValidator | None = None,
     hero_validator: StrictTextValidator | None = None,
     brief_rewriter: BriefRewriter | None = None,
+    listing_writer: Any | None = None,
     status_publisher: Callable[[ImageStatus], None] | None = None,
     progress_client: Any | None = None,
 ) -> dict[str, Any]:
@@ -1655,19 +1691,23 @@ def generate_image_for_brief(
         return {"status": "error", "error": f"Brief {brief_id} not found"}
 
     storage = ImageStorageClient(s3_client=s3_client, bucket=bucket, endpoint_url=endpoint_url)
-    success, error = _generate_best_candidate(
-        brief_row,
-        storage=storage,
-        comfyui_client=comfyui_client,
-        text_validator=text_validator,
-        artwork_validator=artwork_validator,
-        artwork_text_validator=artwork_text_validator,
-        hero_validator=hero_validator,
-        db_client=db_client,
-        brief_rewriter=brief_rewriter,
-        status_publisher=status_publisher,
-        progress_client=progress_client,
-    )
+    writer_token = _listing_writer.set(listing_writer)
+    try:
+        success, error = _generate_best_candidate(
+            brief_row,
+            storage=storage,
+            comfyui_client=comfyui_client,
+            text_validator=text_validator,
+            artwork_validator=artwork_validator,
+            artwork_text_validator=artwork_text_validator,
+            hero_validator=hero_validator,
+            db_client=db_client,
+            brief_rewriter=brief_rewriter,
+            status_publisher=status_publisher,
+            progress_client=progress_client,
+        )
+    finally:
+        _listing_writer.reset(writer_token)
     if success:
         return {"status": "success", "brief_id": brief_id}
     return {"status": "error", "brief_id": brief_id, "error": error or "Image generation failed"}

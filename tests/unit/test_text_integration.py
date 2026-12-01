@@ -1008,10 +1008,12 @@ class TestTheStoredPlan:
         )
 
         stored = db.insert_design_brief.call_args.kwargs
-        # The lockup draws the lines. A carrier plan is not kept on top of it.
+        # The day's first slot is a type stack. It draws the lines and keeps
+        # neither the carrier plan nor the graveyard scene.
         assert stored["text_plan"] is None
-        assert stored["silhouette"] == "collegiate_arch"
-        assert "headstone" in stored["scene_description"]
+        assert stored["silhouette"] == "vintage_stack"
+        assert stored["scene_description"] is None
+        assert "headstone" not in stored["visual_style"].lower()
 
 
 class TestTheReplan:

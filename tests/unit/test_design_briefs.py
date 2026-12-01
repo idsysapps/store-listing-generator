@@ -1029,8 +1029,10 @@ class TestGenerateDesignBriefs:
         # A sellable brief is locked to the day's type-led silhouette. The
         # kicker survives when that lockup has a kicker line.
         assert kwargs["copy_mode"] == "caption"
-        assert kwargs["silhouette"] == "collegiate_arch"
+        assert kwargs["silhouette"] == "vintage_stack"
         assert kwargs["kicker_text"] == "IN MY SPOOKY ERA"
+        assert "BOO JEE" in kwargs["visual_style"]
+        assert "ghost" not in kwargs["visual_style"].lower()
 
     def test_a_brief_that_repeats_a_stored_concept_is_dropped(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1171,12 +1173,13 @@ class TestGenerateDesignBriefs:
         generate_design_briefs(db, llm, "test-model", today=date(2026, 10, 1))
 
         kwargs = db.insert_design_brief.call_args.kwargs
-        # A no_text answer drops its line before the lockup is applied, so the
-        # emblem has no headline. The batch is still a caption lockup.
-        assert kwargs["copy_mode"] == "caption"
-        assert kwargs["layout_type"] == "emblem"
+        # A no_text answer has no lines. The day's first slot is a type stack,
+        # so the concept is the picture that gets drawn.
+        assert kwargs["copy_mode"] == "no_text"
+        assert kwargs["layout_type"] == "full_bleed"
         assert kwargs["headline_text"] is None
-        assert kwargs["silhouette"] == "collegiate_arch"
+        assert kwargs["silhouette"] is None
+        assert "Ghost In A Pumpkin" in (kwargs["scene_description"] or "")
 
     def test_the_briefs_past_the_event_quota_are_not_created(self) -> None:
         # Three briefs for the same event is a season taking the batch
@@ -2323,9 +2326,13 @@ class TestTheTypeOfTheBrief:
 
         stored = db.insert_design_brief.call_args.kwargs
         assert stored["voice"] == "cozy"
-        # The lockup picks the type. Collegiate arch draws the headline in Bebas.
-        assert stored["font_family"] == "bebas"
-        assert stored["silhouette"] == "collegiate_arch"
+        # The day's first slot is a vintage stack. It draws the headline in Pacifico
+        # and the style note is the lettering, not the castle scene.
+        assert stored["font_family"] == "pacifico"
+        assert stored["silhouette"] == "vintage_stack"
+        assert stored["layout_type"] == "text_only"
+        assert "Gobble" in stored["visual_style"]
+        assert "castle" not in stored["visual_style"].lower()
 
 
 class TestConceptFreshness:

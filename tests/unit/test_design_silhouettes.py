@@ -148,6 +148,41 @@ class TestSilhouetteSlots:
         assert "horizontal row of flat icons" not in prompt
         assert "no person, no body" not in prompt
 
+    def test_a_text_shirt_names_the_lines_and_drops_an_invented_picture(self) -> None:
+        brief = apply_silhouette(
+            _brief(
+                "The Sibling Bond",
+                headline_text="Siblings",
+                tagline_text="Always",
+                stacked_kicker=None,
+                kicker_text=None,
+                visual_style=(
+                    "Two stylized figures, a boy and a girl, leaning on each other, "
+                    "holding a single oversized lollipop."
+                ),
+            ),
+            "dictionary",
+        )
+
+        assert brief.layout_type == "text_only"
+        assert brief.scene_description is None
+        assert "Siblings" in brief.visual_style
+        assert "Always" in brief.visual_style
+        assert "lollipop" not in brief.visual_style.lower()
+        assert "boy" not in brief.visual_style.lower()
+
+    def test_a_dropped_brief_keeps_the_slot_it_was_written_for(self) -> None:
+        slots = plan_silhouette_slots(8, "2026-11-30")
+        briefs = [
+            _brief("First", prompt_slot=0),
+            _brief("Third", prompt_slot=2),
+        ]
+
+        assigned = assign_batch_silhouettes(briefs, "2026-11-30", planned=8)
+
+        assert assigned[0].silhouette == slots[0]
+        assert assigned[1].silhouette == slots[2]
+
     def test_a_vintage_stack_keeps_the_kicker_and_drops_the_picture(self) -> None:
         brief = apply_silhouette(_brief("Sunday club"), "vintage_stack")
 

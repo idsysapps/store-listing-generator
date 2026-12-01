@@ -344,6 +344,9 @@ class DesignBrief:
     # Personal custom briefs only: qwen_image_2.1 (default) or flux2_dev.
     # Sellable briefs ignore this and stay on Flux Schnell.
     image_model: str | None = None
+    # The brief_slot this answer was written for, 0-based. The silhouette
+    # assignment uses it so a dropped brief does not deal a new shape.
+    prompt_slot: int | None = None
 
     @property
     def garment_material(self) -> dict[str, Any] | None:
@@ -438,6 +441,10 @@ class DesignBriefDBClient(Protocol):
 
     def update_brief_image_status(
         self, brief_id: int, status: str, error: str | None = None
+    ) -> None: ...
+
+    def update_listing_description(
+        self, brief_id: int, listing_description: str, visual_style: str
     ) -> None: ...
 
     def insert_brief_source(self, brief_id: int, active_seed_id: int) -> int | None: ...
@@ -993,7 +1000,7 @@ def read_brief_response(
 
     result: list[DesignBrief] = []
     seen: set[tuple[str, str]] = set()
-    for b in raw_briefs:
+    for index, b in enumerate(raw_briefs):
         brief = _brief_from(b, enabled, materials, rejections)
         if brief is None:
             continue
@@ -1002,7 +1009,9 @@ def read_brief_response(
         if key in seen:
             continue
         seen.add(key)
-        result.append(brief)
+        named = b.get("brief")
+        slot = named - 1 if isinstance(named, int) and named >= 1 else index
+        result.append(replace(brief, prompt_slot=slot))
 
     return result, None
 
@@ -1249,16 +1258,17 @@ def generate_design_briefs(
         for index, brief in enumerate(kept, start=1)
     ]
 
-    # The design and its copy are final. Write the text a buyer will read on
-    # the product page; the scene description stays with the image pipeline
-    # (issue #297).
+    # Lock the shirt the prompt asked for before the listing is written. The
+    # style note then names the lines and the scene that will be rendered.
+    kept = assign_batch_silhouettes(kept, batch_id, planned=MAX_BRIEFS)
+
+    # A placeholder until the print exists. The buyer description is rewritten
+    # from the finished image (issue #297).
     from store_listing.orchestration.listing_copy import write_batch_listing_copy
 
     kept, listing_issues = write_batch_listing_copy(llm_completions, model, kept)
     if listing_issues:
         logger.warning("Listing copy fell back: %s", "; ".join(listing_issues))
-
-    kept = assign_batch_silhouettes(kept, batch_id)
 
     created = 0
     for brief in kept:

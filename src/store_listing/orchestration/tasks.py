@@ -90,6 +90,22 @@ def _build_artwork_validator() -> Any:
     return ArtworkValidator(client=get_vision_client(), model=get_artwork_vision_model())
 
 
+def _listing_from_image_enabled() -> bool:
+    """Whether the buyer description is rewritten from the finished print."""
+    return os.environ.get("LISTING_FROM_IMAGE", "true").lower() in ("1", "true", "yes")
+
+
+def _build_listing_writer() -> Any:
+    """The writer that reads the print, or None when that pass is off."""
+    if not _listing_from_image_enabled():
+        return None
+
+    from store_listing.orchestration.listing_copy import ListingImageWriter
+    from store_listing.orchestration.llm_client import get_artwork_vision_model, get_vision_client
+
+    return ListingImageWriter(client=get_vision_client(), model=get_artwork_vision_model())
+
+
 def _comfyui_steps() -> int:
     """The step count the image model runs with.
 
@@ -754,6 +770,7 @@ def generate_design_images_task() -> dict:
         hero_validator=_build_hero_validator(),
         product_types=enabled_product_types(DatabaseClient()),
         brief_rewriter=_lettering_brief_rewriter(),
+        listing_writer=_build_listing_writer(),
         status_publisher=status_publisher,
         progress_client=progress_client,
     )
@@ -810,6 +827,7 @@ def generate_single_brief_image_task(brief_id: int) -> dict:
         artwork_text_validator=_build_artwork_text_validator(),
         hero_validator=_build_hero_validator(),
         brief_rewriter=_lettering_brief_rewriter(),
+        listing_writer=_build_listing_writer(),
         status_publisher=status_publisher,
         progress_client=progress_client,
     )

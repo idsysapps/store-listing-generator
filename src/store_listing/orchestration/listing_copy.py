@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "ListingCopy",
+    "ListingImageWriter",
     "build_listing_copy_entries",
     "build_listing_copy_prompt",
     "fallback_listing_description",
@@ -81,6 +82,8 @@ RULES
   "A Dark Heather t-shirt" or "a jet black t-shirt". The photos already show
   the colour and the garment.
 - Do not describe the scene, illustration, artwork, mockup, design file or prompt.
+- A text-only shirt has no picture. Describe the words. Do not invent people,
+  objects, or a scene.
 - Do not invent material, size, price, shipping, discounts, warranties or claims
   such as "best seller" or "perfect gift".
 - Do not name a brand, franchise, team or trademark.
@@ -89,8 +92,8 @@ RULES
 
 BAD: "A jet black t-shirt with a skeleton doing yoga on a beach towel." The
 photos already show the shirt, and the sentence describes the picture.
-GOOD: "For yoga lovers: a skeleton in a beachside yoga pose. Wear it to class
-or give it to the friend who never misses a flow."
+GOOD: "For siblings: the words Siblings and Always. Wear it to a family
+gathering or give it to a brother or a sister."
 
 Return ONLY valid JSON with this shape:
 {"listings":[{"index":1,"description":"..."}]}
@@ -143,7 +146,8 @@ def _entry(index: int, brief: DesignBrief) -> dict[str, Any]:
         "product_type": brief.product_type,
         "specific_products": list(brief.specific_products),
         "audience": brief.audience,
-        "visual_style": brief.visual_style,
+        "shirt_style": brief.silhouette,
+        "layout_type": brief.layout_type,
         "headline": brief.headline_text,
         "tagline": brief.tagline_text,
         "kicker": brief.kicker_text,
@@ -408,3 +412,65 @@ def write_batch_listing_copy(
             )
         )
     return result, []
+
+
+class ListingImageWriter:
+    """The buyer description, read from the finished print.
+
+    The brief is written before any pixels exist, so its description can name
+    a picture the file does not contain. This pass looks at the print and
+    replaces that description.
+    """
+
+    def __init__(self, *, client: Any, model: str) -> None:
+        self._client = client
+        self._model = model
+
+    def describe(self, image_bytes: bytes, brief_row: dict[str, Any]) -> str | None:
+        """The description of this print, or None when the reading cannot be used."""
+        from store_listing.orchestration.text_validation import encode_image_for_vision
+
+        lines: list[str] = []
+        for key in (
+            "kicker_text",
+            "headline_text",
+            "subtitle_text",
+            "tagline_text",
+            "footer_text",
+        ):
+            text = brief_row.get(key)
+            if isinstance(text, str) and text.strip():
+                lines.append(text.strip())
+        known = ", ".join(lines) if lines else "none"
+        style = brief_row.get("silhouette") or brief_row.get("layout_type") or "the shirt"
+        prompt = (
+            "Look at this finished print file and write the product description a buyer reads. "
+            "Describe only what is visible in the image. "
+            f"The shirt style is {style}. "
+            f"The words drawn on it, spelled correctly, are: {known}. "
+            "If the print is only words, describe those words. Do not add people, objects, "
+            "or a scene. If a picture is visible, name only what is in the picture. "
+            "Write 2 to 4 sentences of plain text. No HTML, markdown, or quotation marks "
+            "around the whole description. Do not name the garment colour. Do not open "
+            "with the shirt. Do not say 'this image' or 'the illustration'. "
+            "Return only the description."
+        )
+        try:
+            data_url = encode_image_for_vision(image_bytes)
+            response = self._client.chat.completions.create(
+                model=self._model,
+                messages=[
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": prompt},
+                            {"type": "image_url", "image_url": {"url": data_url}},
+                        ],
+                    }
+                ],
+            )
+            answer = response.choices[0].message.content or ""
+        except Exception as error:  # noqa: BLE001 - a down vision model keeps the placeholder
+            logger.warning("Listing description from the print failed: %s", error)
+            return None
+        return _clean_description(answer)

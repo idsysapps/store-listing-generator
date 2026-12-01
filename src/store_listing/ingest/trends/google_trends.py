@@ -1065,6 +1065,21 @@ class DatabaseClient:
                 (confidence, reasoning, brief_id),
             )
 
+    def update_listing_description(
+        self, brief_id: int, listing_description: str, visual_style: str
+    ) -> None:
+        """Replace the buyer description and the style note from the finished print."""
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE design_briefs
+                SET listing_description = %s,
+                    visual_style = %s
+                WHERE id = %s
+                """,
+                (listing_description, visual_style, brief_id),
+            )
+
     def update_brief_image_keys(
         self,
         brief_id: int,
