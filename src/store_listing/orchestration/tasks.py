@@ -777,6 +777,49 @@ def generate_design_images_task() -> dict:
 
 
 @celery_app.task
+def regenerate_listing_description_task(brief_id: int, guidance: str = "") -> dict:
+    """Rewrite one product-page description from the finished print and brief context."""
+    import boto3
+
+    from store_listing.orchestration.image_storage import (
+        S3_BUCKET,
+        S3_ENDPOINT_URL,
+        ImageStorageClient,
+    )
+    from store_listing.orchestration.listing_copy import regenerate_stored_listing
+    from store_listing.orchestration.llm_client import configured, get_llm_client, get_llm_model
+
+    s3_kwargs: dict[str, str] = {}
+    if S3_ENDPOINT_URL:
+        s3_kwargs["endpoint_url"] = S3_ENDPOINT_URL
+    storage = ImageStorageClient(
+        s3_client=boto3.client("s3", **s3_kwargs),
+        bucket=S3_BUCKET,
+        endpoint_url=S3_ENDPOINT_URL,
+    )
+    llm_completions = None
+    model = ""
+    if configured():
+        client = get_llm_client()
+        model = get_llm_model()
+        _check_llm_model(client, model)
+        llm_completions = client.chat.completions
+
+    result = regenerate_stored_listing(
+        DatabaseClient(),
+        brief_id,
+        guidance or "",
+        listing_writer=_build_listing_writer(),
+        storage=storage,
+        llm_completions=llm_completions,
+        model=model,
+    )
+    if model:
+        result["llm_model"] = model
+    return result
+
+
+@celery_app.task
 def generate_single_brief_image_task(brief_id: int) -> dict:
     """Generate image for a single design brief — triggered by requestRegeneration."""
     import boto3

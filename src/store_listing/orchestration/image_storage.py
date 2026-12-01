@@ -65,6 +65,13 @@ class ImageStorageClient:
             )
         return {"raw": raw_key, "transparent": transparent_key}
 
+    def download(self, key: str) -> bytes:
+        """The object bytes for a stored design key."""
+        response = self._s3.get_object(Bucket=self._bucket, Key=key)
+        body = response["Body"].read()
+        logger.info("Downloaded design image: s3://%s/%s (%d bytes)", self._bucket, key, len(body))
+        return body
+
     def get_url(self, key: str) -> str:
         if self._endpoint_url:
             return f"{self._endpoint_url.rstrip('/')}/{self._bucket}/{key}"

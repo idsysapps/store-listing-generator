@@ -344,6 +344,56 @@ class TestDatabaseClient:
             42,
         )
 
+    def test_get_listing_brief_returns_the_copy_and_the_print_keys(self) -> None:
+        mock_cursor = MagicMock()
+        mock_cursor.fetchone.return_value = (
+            7,
+            "Powered by Coffee",
+            "dtf_apparel",
+            ["t-shirt"],
+            "coffee lovers",
+            "evergreen caffeine culture",
+            "warm",
+            "POWERED BY COFFEE",
+            None,
+            None,
+            None,
+            None,
+            "dictionary",
+            "text_only",
+            [{"external_id": "shirt", "color": "Dark Heather"}],
+            "A Dark Heather t-shirt for coffee lovers.",
+            "designs/7_transparent.png",
+            "designs/7_raw.png",
+        )
+        mock_conn = MagicMock()
+        mock_conn.__enter__.return_value = mock_conn
+        mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+
+        with patch.object(DatabaseClient, "connect", return_value=mock_conn):
+            row = DatabaseClient().get_listing_brief(7)
+
+        assert row is not None
+        assert row["specific_products"] == ["t-shirt"]
+        assert row["reasoning"] == "evergreen caffeine culture"
+        assert row["image_key_transparent"] == "designs/7_transparent.png"
+        assert row["image_key_raw"] == "designs/7_raw.png"
+        assert row["recommended_materials"][0]["color"] == "Dark Heather"
+
+    def test_update_brief_listing_description_stores_the_new_copy(self) -> None:
+        mock_cursor = MagicMock()
+        mock_conn = MagicMock()
+        mock_conn.__enter__.return_value = mock_conn
+        mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+
+        with patch.object(DatabaseClient, "connect", return_value=mock_conn):
+            DatabaseClient().update_brief_listing_description(7, "For coffee lovers on Sunday.")
+
+        sql = mock_cursor.execute.call_args[0][0]
+        assert "listing_description = %s" in sql
+        assert "visual_style" not in sql
+        assert mock_cursor.execute.call_args[0][1] == ("For coffee lovers on Sunday.", 7)
+
     def test_update_brief_scene_stores_the_rewritten_scene(self) -> None:
         mock_cursor = MagicMock()
         mock_conn = MagicMock()

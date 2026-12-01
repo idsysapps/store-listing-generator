@@ -752,7 +752,7 @@ class DatabaseClient:
                            regeneration_feedback, scene_description, recommended_materials,
                            voice, font_family, style_preset, text_plan,
                            copy_mode, kicker_text, silhouette, subtitle_text, footer_text,
-                           label_plates
+                           label_plates, reasoning
                     FROM design_briefs
                     WHERE image_key_raw IS NULL
                       AND (image_status IS NULL OR image_status NOT IN ('needs_attention', 'preparing'))
@@ -772,7 +772,7 @@ class DatabaseClient:
                            regeneration_feedback, scene_description, recommended_materials,
                            voice, font_family, style_preset, text_plan,
                            copy_mode, kicker_text, silhouette, subtitle_text, footer_text,
-                           label_plates
+                           label_plates, reasoning
                     FROM design_briefs
                     WHERE image_key_raw IS NULL
                       AND (image_status IS NULL OR image_status NOT IN ('needs_attention', 'preparing'))
@@ -809,6 +809,7 @@ class DatabaseClient:
                     "subtitle_text": row[19],
                     "footer_text": row[20],
                     "label_plates": (_json.loads(row[21]) if isinstance(row[21], str) else row[21]),
+                    "reasoning": row[22] or "",
                 }
                 for row in cur.fetchall()
             ]
@@ -824,7 +825,7 @@ class DatabaseClient:
                        regeneration_feedback, scene_description, recommended_materials,
                        voice, font_family, style_preset, text_plan,
                        copy_mode, kicker_text, silhouette, subtitle_text, footer_text,
-                       label_plates, personal_use
+                       label_plates, personal_use, reasoning
                 FROM design_briefs
                 WHERE id = %s
                 """,
@@ -859,6 +860,7 @@ class DatabaseClient:
                 "footer_text": row[20],
                 "label_plates": (_json.loads(row[21]) if isinstance(row[21], str) else row[21]),
                 "personal_use": bool(row[22]),
+                "reasoning": row[23] or "",
             }
 
     def list_briefs_by_batch(self, batch_id: str) -> list[dict[str, Any]]:
@@ -1078,6 +1080,63 @@ class DatabaseClient:
                 WHERE id = %s
                 """,
                 (listing_description, visual_style, brief_id),
+            )
+
+    def get_listing_brief(self, brief_id: int) -> dict[str, Any] | None:
+        """The stored fields needed to rewrite one product-page description."""
+        import json as _json
+
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, concept, product_type, specific_products, audience, reasoning,
+                       visual_style, headline_text, tagline_text, kicker_text,
+                       subtitle_text, footer_text, silhouette, layout_type,
+                       recommended_materials, listing_description,
+                       image_key_transparent, image_key_raw
+                FROM design_briefs
+                WHERE id = %s
+                """,
+                (brief_id,),
+            )
+            row = cur.fetchone()
+            if row is None:
+                return None
+            materials = row[14]
+            if isinstance(materials, str):
+                materials = _json.loads(materials)
+            products = row[3] or []
+            return {
+                "id": row[0],
+                "concept": row[1],
+                "product_type": row[2],
+                "specific_products": list(products),
+                "audience": row[4],
+                "reasoning": row[5] or "",
+                "visual_style": row[6],
+                "headline_text": row[7],
+                "tagline_text": row[8],
+                "kicker_text": row[9],
+                "subtitle_text": row[10],
+                "footer_text": row[11],
+                "silhouette": row[12],
+                "layout_type": row[13] or "full_bleed",
+                "recommended_materials": materials,
+                "listing_description": row[15],
+                "image_key_transparent": row[16],
+                "image_key_raw": row[17],
+            }
+
+    def update_brief_listing_description(self, brief_id: int, listing_description: str) -> None:
+        """Store a revised product-page description without changing visual style."""
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE design_briefs
+                SET listing_description = %s
+                WHERE id = %s
+                """,
+                (listing_description, brief_id),
             )
 
     def update_brief_image_keys(

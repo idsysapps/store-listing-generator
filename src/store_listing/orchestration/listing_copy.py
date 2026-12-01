@@ -30,11 +30,15 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "ListingCopy",
     "ListingImageWriter",
+    "brief_from_listing_row",
     "build_listing_copy_entries",
     "build_listing_copy_prompt",
+    "build_listing_rewrite_prompt",
     "fallback_listing_description",
     "listing_copy_enabled",
     "parse_listing_copy_response",
+    "regenerate_stored_listing",
+    "rewrite_listing_description",
     "write_batch_listing_copy",
 ]
 
@@ -158,6 +162,7 @@ def _entry(index: int, brief: DesignBrief) -> dict[str, Any]:
         "product_type": brief.product_type,
         "specific_products": list(brief.specific_products),
         "audience": brief.audience,
+        "reasoning": brief.reasoning,
         "shirt_style": brief.silhouette,
         "layout_type": brief.layout_type,
         "headline": brief.headline_text,
@@ -184,6 +189,31 @@ def build_listing_copy_prompt(entries: Sequence[dict[str, Any]]) -> list[dict[st
     return [
         {"role": "system", "content": _SYSTEM_PROMPT},
         {"role": "user", "content": json.dumps({"briefs": list(entries)}, indent=2)},
+    ]
+
+
+_REWRITE_NOTE: Final[str] = """
+The operator is revising one existing description. Follow the guidance when given.
+Use the concept, audience and reasoning to sell the shirt. The current description
+is context. Do not copy a garment-colour opening from it.
+"""
+
+
+def build_listing_rewrite_prompt(
+    brief: DesignBrief,
+    *,
+    guidance: str,
+    current: str | None,
+) -> list[dict[str, str]]:
+    """The messages that ask the model to revise one stored description."""
+    payload = {
+        "briefs": build_listing_copy_entries([brief]),
+        "current_description": current,
+        "guidance": guidance.strip(),
+    }
+    return [
+        {"role": "system", "content": _SYSTEM_PROMPT + "\n" + _REWRITE_NOTE},
+        {"role": "user", "content": json.dumps(payload, indent=2)},
     ]
 
 
@@ -255,10 +285,14 @@ def _request_listing_copy(
     entries: Sequence[dict[str, Any]],
     *,
     attempts: int = 2,
+    messages: Sequence[dict[str, str]] | None = None,
 ) -> tuple[dict[int, ListingCopy], list[str]]:
     if not entries:
         return {}, []
-    messages = build_listing_copy_prompt(entries)
+    if messages is None:
+        messages = build_listing_copy_prompt(entries)
+    else:
+        messages = list(messages)
     expected = {int(entry["index"]) for entry in entries}
     last: list[str] = []
 
@@ -440,7 +474,13 @@ class ListingImageWriter:
         self._client = client
         self._model = model
 
-    def describe(self, image_bytes: bytes, brief_row: dict[str, Any]) -> str | None:
+    def describe(
+        self,
+        image_bytes: bytes,
+        brief_row: dict[str, Any],
+        *,
+        guidance: str | None = None,
+    ) -> str | None:
         """The description of this print, or None when the reading cannot be used."""
         from store_listing.orchestration.text_validation import encode_image_for_vision
 
@@ -461,8 +501,13 @@ class ListingImageWriter:
         audience = audience_raw.strip() if isinstance(audience_raw, str) else ""
         concept_raw = brief_row.get("concept")
         concept = concept_raw.strip() if isinstance(concept_raw, str) else ""
+        reasoning_raw = brief_row.get("reasoning")
+        reasoning = reasoning_raw.strip() if isinstance(reasoning_raw, str) else ""
         who = audience or "the buyer"
         idea = concept or "this design"
+        why = reasoning or "none"
+        guidance_text = guidance.strip() if isinstance(guidance, str) else ""
+        guidance_line = f"Operator guidance to follow: {guidance_text}. " if guidance_text else ""
         prompt = (
             "Look at this finished print file and write a catchy Amazon product description "
             "that sells the shirt. The print is the truth: only name lettering and pictures "
@@ -471,6 +516,8 @@ class ListingImageWriter:
             f"The printed lines, spelled correctly, are: {known}. "
             f"Who it is for: {who}. "
             f"The design idea: {idea}. "
+            f"Why it sells: {why}. "
+            f"{guidance_line}"
             "Sell the attitude of the line. Do not say 'the words', 'the word', or "
             "'the phrase', and do not catalogue the lettering. Do not invent people, "
             "objects, or a scene that is not on the print. "
@@ -498,3 +545,151 @@ class ListingImageWriter:
             logger.warning("Listing description from the print failed: %s", error)
             return None
         return _clean_description(answer)
+
+
+def brief_from_listing_row(row: dict[str, Any]) -> DesignBrief:
+    """The stored fields the listing writer needs for one brief."""
+    products = row.get("specific_products") or []
+    if isinstance(products, str):
+        products = [products]
+    materials = row.get("recommended_materials")
+    if isinstance(materials, str):
+        materials = json.loads(materials)
+    return DesignBrief(
+        concept=str(row.get("concept") or ""),
+        product_type=str(row.get("product_type") or "dtf_apparel"),
+        specific_products=[str(item) for item in products if item],
+        audience=str(row.get("audience") or ""),
+        visual_style=str(row.get("visual_style") or ""),
+        confidence=0,
+        reasoning=str(row.get("reasoning") or ""),
+        source_seed_ids=[],
+        layout_type=str(row.get("layout_type") or "full_bleed"),
+        silhouette=row.get("silhouette") if isinstance(row.get("silhouette"), str) else None,
+        headline_text=row.get("headline_text"),
+        tagline_text=row.get("tagline_text"),
+        kicker_text=row.get("kicker_text"),
+        subtitle_text=row.get("subtitle_text"),
+        footer_text=row.get("footer_text"),
+        recommended_materials=materials if isinstance(materials, list) else None,
+        listing_description=row.get("listing_description"),
+    )
+
+
+def rewrite_listing_description(
+    llm_completions: Any,
+    model: str,
+    brief: DesignBrief,
+    *,
+    guidance: str,
+    current: str | None,
+) -> tuple[str, list[str]]:
+    """A revised description. A failed call keeps the description already stored."""
+    current_text = (current or "").strip()
+    kept = (
+        current_text
+        if len(current_text) >= MIN_DESCRIPTION_CHARS
+        else fallback_listing_description(brief)
+    )
+    messages = build_listing_rewrite_prompt(brief, guidance=guidance, current=current_text or None)
+    copies, issues = _request_listing_copy(
+        llm_completions,
+        model,
+        build_listing_copy_entries([brief]),
+        messages=messages,
+    )
+    copy = copies.get(1)
+    if issues or copy is None:
+        return kept, issues or ["listing copy was incomplete"]
+    return _buyer_description(copy.description, kept, brief), []
+
+
+def _print_bytes(storage: Any, row: dict[str, Any]) -> bytes | None:
+    """The finished print bytes, preferring the transparent DTF file."""
+    if storage is None:
+        return None
+    for key_name in ("image_key_transparent", "image_key_raw"):
+        key = row.get(key_name)
+        if not isinstance(key, str) or not key.strip():
+            continue
+        try:
+            image = storage.download(key.strip())
+        except Exception as error:  # noqa: BLE001 - missing print falls back to text
+            logger.warning("Could not download listing print %s: %s", key, error)
+            continue
+        if image:
+            return image
+    return None
+
+
+def regenerate_stored_listing(
+    db: Any,
+    brief_id: int,
+    guidance: str = "",
+    *,
+    listing_writer: Any | None = None,
+    storage: Any | None = None,
+    llm_completions: Any | None = None,
+    model: str = "",
+) -> dict[str, Any]:
+    """Rewrite one stored listing from the print (vision) or brief fields (text)."""
+    row = db.get_listing_brief(brief_id)
+    if row is None:
+        return {"status": "not_found", "brief_id": brief_id}
+
+    guidance_text = guidance.strip() if isinstance(guidance, str) else ""
+    if guidance_text and excluded_theme(guidance_text):
+        return {
+            "status": "rejected",
+            "reason": "guidance is outside the theme library",
+            "brief_id": brief_id,
+        }
+
+    current = row.get("listing_description")
+    current_text = current.strip() if isinstance(current, str) else ""
+    description: str | None = None
+    issues: list[str] = []
+
+    image_bytes = _print_bytes(storage, row)
+    if image_bytes is not None and listing_writer is not None:
+        description = listing_writer.describe(
+            image_bytes,
+            row,
+            guidance=guidance_text or None,
+        )
+        if description is None:
+            issues = ["vision listing rewrite was unusable"]
+
+    if description is None and llm_completions is not None and model:
+        brief = brief_from_listing_row(row)
+        description, issues = rewrite_listing_description(
+            llm_completions,
+            model,
+            brief,
+            guidance=guidance_text,
+            current=current_text or None,
+        )
+
+    if description is None:
+        return {
+            "status": "unchanged" if current_text else "error",
+            "brief_id": brief_id,
+            "listing_description": current_text or None,
+            "issues": issues or ["listing rewrite unavailable"],
+        }
+
+    if description == current_text:
+        return {
+            "status": "unchanged",
+            "brief_id": brief_id,
+            "listing_description": description,
+            "issues": issues,
+        }
+
+    db.update_brief_listing_description(brief_id, description)
+    return {
+        "status": "success",
+        "brief_id": brief_id,
+        "listing_description": description,
+        "issues": issues,
+    }
