@@ -20,6 +20,7 @@ from store_listing.orchestration.design_silhouettes import (
     apply_silhouette,
     assign_batch_silhouettes,
     drawn_roles,
+    missing_required_lines,
     plan_silhouette_slots,
     silhouette_for,
 )
@@ -182,6 +183,65 @@ class TestSilhouetteSlots:
 
         assert assigned[0].silhouette == slots[0]
         assert assigned[1].silhouette == slots[2]
+
+    def test_a_collegiate_arch_needs_both_flanks(self) -> None:
+        brief = apply_silhouette(
+            _brief(
+                "Softball identity as a casual weekend sport",
+                headline_text="SOFTBALL",
+                tagline_text=None,
+                stacked_kicker=None,
+                kicker_text="WEEKEND",
+            ),
+            "collegiate_arch",
+        )
+
+        assert brief.silhouette == "collegiate_arch"
+        assert missing_required_lines(brief) == ("tagline",)
+
+    def test_a_complete_collegiate_arch_keeps_the_phrase(self) -> None:
+        brief = apply_silhouette(
+            _brief(
+                "Softball weekend warrior",
+                headline_text="SOFTBALL",
+                tagline_text="WARRIOR",
+                stacked_kicker=None,
+                kicker_text="WEEKEND",
+            ),
+            "collegiate_arch",
+        )
+
+        assert missing_required_lines(brief) == ()
+        assert brief.kicker_text == "WEEKEND"
+        assert brief.tagline_text == "WARRIOR"
+
+    def test_an_incomplete_lockup_is_dropped_from_the_batch(self) -> None:
+        from unittest.mock import patch
+
+        briefs = [
+            _brief(
+                "Softball weekend",
+                headline_text="SOFTBALL",
+                tagline_text=None,
+                stacked_kicker=None,
+                kicker_text="WEEKEND",
+                prompt_slot=0,
+            )
+        ]
+        with patch(
+            "store_listing.orchestration.design_silhouettes.plan_silhouette_slots",
+            return_value=["collegiate_arch"],
+        ):
+            assigned = assign_batch_silhouettes(briefs, "run-force", planned=1)
+
+        assert assigned == []
+
+    def test_the_prompt_requires_both_flanks_on_a_collegiate_arch(self) -> None:
+        system = build_brief_prompt([_candidate()], [], date(2026, 10, 22))[0]["content"]
+
+        assert "collegiate_arch" in system
+        assert "required" in system.lower()
+        assert "never null" in system.lower()
 
     def test_a_vintage_stack_keeps_the_kicker_and_drops_the_picture(self) -> None:
         brief = apply_silhouette(_brief("Sunday club"), "vintage_stack")

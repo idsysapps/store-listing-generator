@@ -80,10 +80,14 @@ DESIGN PRINCIPLES
   names what the picture shows — the object, the setting — describes the
   picture; it is a caption, not a line.
 - A kicker sets up the hero; it must not repeat it.
-- A tagline is optional. When the design already stands alone, DROP is the
-  best answer. Only keep or rewrite a tagline when it adds a second joke,
-  identity, attitude or brand-like line. A tagline that only names the occasion
-  or the setting is describing the brief, not the design: DROP it.
+- A tagline is optional on an ordinary caption. When the design already stands
+  alone, DROP is the best answer. Only keep or rewrite a tagline when it adds
+  a second joke, identity, attitude or brand-like line. A tagline that only names the occasion or the setting is describing the brief, not the design:
+  DROP it. Do not keep a tagline just because it names the occasion
+  ("All Souls Day", "Christmas", "Sunday brunch").
+- A commercial silhouette that requires both flanks is different: for
+  collegiate_arch and market_label, kicker and tagline are required. KEEP or
+  REWRITE them. Never DROP a required flank.
 - A tagline is a line, not a list of words.
 - A tagline never names a brand, a franchise or a trademark.
 - Do not keep a tagline just because it names the occasion. An occasion in
@@ -171,9 +175,19 @@ class CopyReview:
 
 
 def _brief_payload(index: int, brief: DesignBrief) -> dict[str, Any]:
+    from store_listing.orchestration.design_silhouettes import silhouette_for
+
+    spec = silhouette_for(brief.silhouette)
+    required = (
+        [role.field for role in spec.roles if role.required and not role.graphic]
+        if spec is not None
+        else []
+    )
     return {
         "index": index,
         "copy_mode": brief.copy_mode,
+        "silhouette": brief.silhouette,
+        "required_lines": required,
         "concept": brief.concept,
         "product_type": brief.product_type,
         "audience": brief.audience,
@@ -323,11 +337,40 @@ def _scope_reason(
     )
 
 
+def _required_fields(brief: DesignBrief) -> frozenset[str]:
+    from store_listing.orchestration.design_silhouettes import silhouette_for
+
+    spec = silhouette_for(brief.silhouette)
+    if spec is None:
+        return frozenset()
+    return frozenset(role.field for role in spec.roles if role.required and not role.graphic)
+
+
+def _apply_required_block(
+    value: str | None,
+    review: CopyBlockReview,
+    *,
+    required: bool,
+) -> str | None:
+    """Apply an edit, but keep a required line that the editor tried to clear."""
+    if required and review.action == DROP:
+        return value
+    updated = _apply_block(value, review)
+    if required and (updated is None or not str(updated).strip()):
+        return value
+    return updated
+
+
 def apply_copy_reviews(
     briefs: Sequence[DesignBrief],
     reviews: Sequence[CopyReview],
 ) -> list[DesignBrief]:
     """The briefs with the editor's decisions applied."""
+    from store_listing.orchestration.design_silhouettes import (
+        missing_required_lines,
+        rendered_visual_style,
+    )
+
     by_index = {review.index: review for review in reviews}
     result: list[DesignBrief] = []
     for index, brief in enumerate(briefs, start=1):
@@ -352,11 +395,22 @@ def apply_copy_reviews(
             )
             continue
 
-        headline = _apply_block(brief.headline_text, review.headline)
+        required = _required_fields(brief)
+        headline = _apply_required_block(
+            brief.headline_text, review.headline, required="headline" in required
+        )
         if headline is None:
             # The editor decided the picture explains itself. An art-only
             # design carries no words at all, so a kicker or tagline that
-            # survived the drop goes too.
+            # survived the drop goes too. A lockup with required lines cannot
+            # become art-only this way.
+            if required:
+                logger.info(
+                    "Keeping brief %r on its lockup: required lines cannot be cleared",
+                    brief.concept,
+                )
+                result.append(brief)
+                continue
             reason = _scope_reason(brief, headline=None, kicker=None, tagline=None)
             if reason is not None:
                 logger.info("Dropping brief %r: %s", brief.concept, reason)
@@ -373,20 +427,32 @@ def apply_copy_reviews(
             )
             continue
 
-        kicker = _apply_block(brief.kicker_text, review.kicker)
-        tagline = _apply_block(brief.tagline_text, review.tagline)
+        kicker = _apply_required_block(
+            brief.kicker_text, review.kicker, required="kicker" in required
+        )
+        tagline = _apply_required_block(
+            brief.tagline_text, review.tagline, required="tagline" in required
+        )
         reason = _scope_reason(brief, headline=headline, kicker=kicker, tagline=tagline)
         if reason is not None:
             logger.info("Dropping brief %r: %s", brief.concept, reason)
             continue
-        result.append(
-            replace(
-                brief,
-                headline_text=headline,
-                kicker_text=kicker,
-                tagline_text=tagline,
-            )
+        updated = replace(
+            brief,
+            headline_text=headline,
+            kicker_text=kicker,
+            tagline_text=tagline,
         )
+        if missing_required_lines(updated):
+            logger.info(
+                "Dropping brief %r: silhouette %s is missing required lines after copy review",
+                brief.concept,
+                brief.silhouette,
+            )
+            continue
+        if brief.silhouette:
+            updated = replace(updated, visual_style=rendered_visual_style(updated))
+        result.append(updated)
     return result
 
 

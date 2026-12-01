@@ -13,6 +13,7 @@ and still forbids letters and a backdrop.
 from __future__ import annotations
 
 import hashlib
+import logging
 import random
 import re
 from collections.abc import Sequence
@@ -22,6 +23,8 @@ from typing import Any, Final
 from store_listing.orchestration.art_direction import family_for, preset_for
 from store_listing.orchestration.copy_modes import CAPTION, NO_TEXT
 from store_listing.orchestration.text_compositor import DrawnRole
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "PICTORIAL_SILHOUETTES",
@@ -33,6 +36,7 @@ __all__ = [
     "apply_silhouette",
     "assign_batch_silhouettes",
     "drawn_roles",
+    "missing_required_lines",
     "plan_silhouette_slots",
     "rendered_visual_style",
     "silhouette_for",
@@ -59,6 +63,9 @@ class RoleSpec:
     graphic: str | None = None
     graphic_slot: int = 2
     max_font_size: int | None = None
+    # A required line is part of the lockup. A null value leaves the shirt
+    # unfinished, so the brief is dropped instead of printed.
+    required: bool = False
 
 
 @dataclass(frozen=True)
@@ -227,7 +234,8 @@ SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
         keep_out="leave the space above the mark and both sides of the mark unprinted",
         copy_shape=(
             "headline_text is one arched word, kicker_text and tagline_text are one "
-            "short word each and sit on either side of the mark"
+            "short word each and sit on either side of the mark. All three lines are "
+            "required and never null: the two flanks are one phrase with the arched word"
         ),
         roles=(
             RoleSpec(
@@ -239,9 +247,28 @@ SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
                 arc="up",
                 tracking=0.14,
                 max_words=1,
+                required=True,
             ),
-            RoleSpec("kicker", "bebas", True, 2, "flank_left", tracking=0.08, max_words=1),
-            RoleSpec("tagline", "bebas", True, 0, "flank_right", tracking=0.08, max_words=1),
+            RoleSpec(
+                "kicker",
+                "bebas",
+                True,
+                2,
+                "flank_left",
+                tracking=0.08,
+                max_words=1,
+                required=True,
+            ),
+            RoleSpec(
+                "tagline",
+                "bebas",
+                True,
+                0,
+                "flank_right",
+                tracking=0.08,
+                max_words=1,
+                required=True,
+            ),
         ),
     ),
     "icon_row": DesignSilhouette(
@@ -278,7 +305,8 @@ SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
             "headline_text is one word for a wide arch, subtitle_text is a short "
             "script line under the arch, kicker_text and tagline_text are one short "
             "word each beside the still-life, footer_text is a short script line "
-            "under the still-life"
+            "under the still-life. The arched word and both flank words are required "
+            "and never null"
         ),
         roles=(
             RoleSpec(
@@ -290,10 +318,29 @@ SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
                 arc="up",
                 tracking=0.04,
                 max_words=2,
+                required=True,
             ),
             RoleSpec("subtitle", "pacifico", False, 2, "arch_belly", tracking=0.0, max_words=4),
-            RoleSpec("kicker", "bebas", True, 1, "flank_left", tracking=0.12, max_words=1),
-            RoleSpec("tagline", "bebas", True, 1, "flank_right", tracking=0.12, max_words=1),
+            RoleSpec(
+                "kicker",
+                "bebas",
+                True,
+                1,
+                "flank_left",
+                tracking=0.12,
+                max_words=1,
+                required=True,
+            ),
+            RoleSpec(
+                "tagline",
+                "bebas",
+                True,
+                1,
+                "flank_right",
+                tracking=0.12,
+                max_words=1,
+                required=True,
+            ),
             RoleSpec("footer", "pacifico", False, 2, "script_below", tracking=0.0, max_words=4),
         ),
     ),
@@ -495,11 +542,14 @@ def silhouette_rules() -> str:
         ),
         (
             "- Put the lines in kicker_text, headline_text and tagline_text even "
-            "when copy_mode is caption. A null line stays null."
+            "when copy_mode is caption. A line the silhouette marks as required "
+            "is never null. An optional line may stay null."
         ),
         (
             "- The lines of one silhouette are one phrase, read from the top line "
-            "to the bottom line. A middle word belongs to that phrase."
+            "to the bottom line. A middle word belongs to that phrase. Both flanks "
+            "of a collegiate_arch or market_label are one phrase and both are "
+            "required."
         ),
         (
             "- The concept, the scene, and visual_style follow that silhouette. "
@@ -511,6 +561,20 @@ def silhouette_rules() -> str:
     for silhouette in SILHOUETTES.values():
         lines.append(f"- {silhouette.id}: {silhouette.copy_shape}.")
     return "\n".join(lines) + "\n"
+
+
+def missing_required_lines(brief: Any) -> tuple[str, ...]:
+    """The required silhouette fields that still have no text."""
+    spec = silhouette_for(getattr(brief, "silhouette", None))
+    if spec is None:
+        return ()
+    missing: list[str] = []
+    for role in spec.roles:
+        if role.graphic or not role.required:
+            continue
+        if _line(brief, role.field) is None:
+            missing.append(role.field)
+    return tuple(missing)
 
 
 def rendered_visual_style(brief: Any) -> str:
@@ -648,7 +712,17 @@ def assign_batch_silhouettes(
             slot_index = index if slots and index < len(slots) else 0
         slot = slots[slot_index] if slots else None
         if slot:
-            assigned.append(apply_silhouette(brief, slot))
+            locked = apply_silhouette(brief, slot)
+            missing = missing_required_lines(locked)
+            if missing:
+                logger.warning(
+                    "Dropping brief %r: silhouette %s is missing required lines %s",
+                    getattr(brief, "concept", None),
+                    slot,
+                    ", ".join(missing),
+                )
+                continue
+            assigned.append(locked)
             continue
         if getattr(brief, "copy_mode", None) != TYPE_HERO and getattr(brief, "kicker_text", None):
             assigned.append(replace(brief, kicker_text=None, stacked_kicker=None))
