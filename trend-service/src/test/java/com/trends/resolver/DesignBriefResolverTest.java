@@ -63,8 +63,6 @@ class DesignBriefResolverTest {
                 .thenReturn(Uni.createFrom().voidItem());
         when(celeryTaskDispatcher.dispatchRegenerateListingDescription(anyInt(), anyString()))
                 .thenReturn(Uni.createFrom().item("task-rewrite-1"));
-        when(celeryTaskDispatcher.awaitListingRewrite(anyString()))
-                .thenReturn(Uni.createFrom().item("Fresh copy for Sunday mornings."));
         when(securityIdentity.isAnonymous()).thenReturn(false);
         when(materialRecommendationReader.read(any()))
                 .thenReturn(List.of());
@@ -778,7 +776,7 @@ class DesignBriefResolverTest {
     }
 
     @Test
-    void testRegenerateListingDescription_ReturnsTheRewrittenCopy() throws GraphQLException {
+    void testRegenerateListingDescription_DispatchesAndReturnsCurrentBrief() throws GraphQLException {
         DesignBrief brief = makeBrief(7, "Powered by Coffee", "dtf_apparel");
         brief.listingDescription = "Old copy.";
         when(designBriefRepository.findById(7L)).thenReturn(brief);
@@ -787,20 +785,20 @@ class DesignBriefResolverTest {
                 7, "  Mention Sunday mornings.  ");
 
         assertNotNull(result);
-        assertEquals("Fresh copy for Sunday mornings.", result.getListingDescription());
+        assertEquals("Old copy.", result.getListingDescription());
         verify(celeryTaskDispatcher).dispatchRegenerateListingDescription(7, "Mention Sunday mornings.");
-        verify(celeryTaskDispatcher).awaitListingRewrite("task-rewrite-1");
     }
 
     @Test
     void testRegenerateListingDescription_AllowsBlankGuidance() throws GraphQLException {
         DesignBrief brief = makeBrief(7, "Powered by Coffee", "dtf_apparel");
+        brief.listingDescription = "Old copy.";
         when(designBriefRepository.findById(7L)).thenReturn(brief);
 
         DesignBriefSummary result = designBriefResolver.regenerateListingDescription(7, "   ");
 
         assertNotNull(result);
-        assertEquals("Fresh copy for Sunday mornings.", result.getListingDescription());
+        assertEquals("Old copy.", result.getListingDescription());
         verify(celeryTaskDispatcher).dispatchRegenerateListingDescription(7, "");
     }
 

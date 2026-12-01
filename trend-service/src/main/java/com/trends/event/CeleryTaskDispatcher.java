@@ -2,14 +2,10 @@ package com.trends.event;
 
 import io.quarkus.redis.datasource.ReactiveRedisDataSource;
 import io.smallrye.mutiny.Uni;
-import io.vertx.core.json.JsonObject;
-import io.vertx.mutiny.redis.client.Response;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
 
-import java.time.Duration;
-import java.time.Instant;
 import java.util.Base64;
 import java.util.UUID;
 
@@ -18,8 +14,6 @@ public class CeleryTaskDispatcher {
 
     private static final Logger LOG = Logger.getLogger(CeleryTaskDispatcher.class);
     private static final String CELERY_QUEUE = "celery";
-    private static final Duration LISTING_REWRITE_TIMEOUT = Duration.ofSeconds(60);
-    private static final Duration LISTING_REWRITE_POLL = Duration.ofMillis(250);
 
     @Inject
     ReactiveRedisDataSource redis;
@@ -262,73 +256,6 @@ public class CeleryTaskDispatcher {
                 .replaceWith(taskId)
                 .onFailure().invoke(
                         e -> LOG.errorf(e, "Failed to dispatch listing rewrite for briefId=%d", briefId));
-    }
-
-    /**
-     * Waits for the Celery JSON result and returns the rewritten listing description.
-     * Cost-book's regenerate button expects the new text in the GraphQL response.
-     */
-    public Uni<String> awaitListingRewrite(String taskId) {
-        return awaitListingRewrite(taskId, LISTING_REWRITE_TIMEOUT, LISTING_REWRITE_POLL);
-    }
-
-    Uni<String> awaitListingRewrite(String taskId, Duration timeout, Duration pollInterval) {
-        Instant deadline = Instant.now().plus(timeout);
-        return pollListingRewrite(taskId, deadline, pollInterval);
-    }
-
-    private Uni<String> pollListingRewrite(String taskId, Instant deadline, Duration pollInterval) {
-        String key = "celery-task-meta-" + taskId;
-        return redis.execute("GET", key)
-                .onItem().transformToUni(response -> {
-                    JsonObject meta = parseCeleryMeta(response);
-                    if (meta != null) {
-                        String status = meta.getString("status");
-                        if ("SUCCESS".equals(status)) {
-                            return Uni.createFrom().item(listingFromResult(meta));
-                        }
-                        if ("FAILURE".equals(status)) {
-                            return Uni.createFrom().failure(
-                                    new IllegalStateException("Listing rewrite failed"));
-                        }
-                    }
-                    if (Instant.now().isAfter(deadline)) {
-                        return Uni.createFrom().failure(
-                                new IllegalStateException("Listing rewrite timed out"));
-                    }
-                    return Uni.createFrom().voidItem()
-                            .onItem().delayIt().by(pollInterval)
-                            .onItem().transformToUni(ignored ->
-                                    pollListingRewrite(taskId, deadline, pollInterval));
-                });
-    }
-
-    private static JsonObject parseCeleryMeta(Response response) {
-        if (response == null) {
-            return null;
-        }
-        String raw = response.toString();
-        if (raw == null || raw.isBlank() || "null".equalsIgnoreCase(raw)) {
-            return null;
-        }
-        try {
-            return new JsonObject(raw);
-        } catch (Exception ignored) {
-            return null;
-        }
-    }
-
-    private static String listingFromResult(JsonObject meta) {
-        Object resultValue = meta.getValue("result");
-        if (!(resultValue instanceof JsonObject result)) {
-            return null;
-        }
-        String taskStatus = result.getString("status");
-        if ("rejected".equals(taskStatus) || "error".equals(taskStatus) || "not_found".equals(taskStatus)) {
-            String reason = result.getString("reason", taskStatus);
-            throw new IllegalStateException(reason);
-        }
-        return result.getString("listing_description");
     }
 
     private static String jsonString(String value) {

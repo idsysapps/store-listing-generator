@@ -780,6 +780,7 @@ def generate_design_images_task() -> dict:
 def regenerate_listing_description_task(brief_id: int, guidance: str = "") -> dict:
     """Rewrite one product-page description from the finished print and brief context."""
     import boto3
+    import redis
 
     from store_listing.orchestration.image_storage import (
         S3_BUCKET,
@@ -787,7 +788,14 @@ def regenerate_listing_description_task(brief_id: int, guidance: str = "") -> di
         ImageStorageClient,
     )
     from store_listing.orchestration.listing_copy import regenerate_stored_listing
+    from store_listing.orchestration.listing_rewrite_progress import (
+        listing_rewrite_status,
+        publishing,
+    )
     from store_listing.orchestration.llm_client import configured, get_llm_client, get_llm_model
+
+    progress = publishing(redis.Redis.from_url(celery_redis_url()))
+    progress(listing_rewrite_status(brief_id=brief_id, phase="rewriting"))
 
     s3_kwargs: dict[str, str] = {}
     if S3_ENDPOINT_URL:
@@ -805,17 +813,49 @@ def regenerate_listing_description_task(brief_id: int, guidance: str = "") -> di
         _check_llm_model(client, model)
         llm_completions = client.chat.completions
 
-    result = regenerate_stored_listing(
-        DatabaseClient(),
-        brief_id,
-        guidance or "",
-        listing_writer=_build_listing_writer(),
-        storage=storage,
-        llm_completions=llm_completions,
-        model=model,
-    )
+    try:
+        result = regenerate_stored_listing(
+            DatabaseClient(),
+            brief_id,
+            guidance or "",
+            listing_writer=_build_listing_writer(),
+            storage=storage,
+            llm_completions=llm_completions,
+            model=model,
+        )
+    except Exception as error:
+        logger.exception("Listing rewrite failed for brief %s", brief_id)
+        progress(
+            listing_rewrite_status(
+                brief_id=brief_id,
+                phase="failed",
+                error=str(error),
+            )
+        )
+        raise
+
     if model:
         result["llm_model"] = model
+
+    status = str(result.get("status") or "")
+    description = result.get("listing_description")
+    if status in {"success", "unchanged"} and isinstance(description, str) and description.strip():
+        progress(
+            listing_rewrite_status(
+                brief_id=brief_id,
+                phase="done",
+                listing_description=description,
+            )
+        )
+    else:
+        progress(
+            listing_rewrite_status(
+                brief_id=brief_id,
+                phase="failed",
+                error=str(result.get("reason") or status or "listing rewrite failed"),
+                listing_description=description if isinstance(description, str) else None,
+            )
+        )
     return result
 
 
