@@ -57,6 +57,13 @@ _SCENE_PHRASES: Final[tuple[str, ...]] = (
     "this scene",
 )
 
+# A description that catalogues the lettering is not selling copy.
+_LITERAL_PHRASES: Final[tuple[str, ...]] = (
+    "the words",
+    "the word ",
+    "the phrase",
+)
+
 # Claims an Amazon listing must not make without evidence.
 _BANNED_CLAIMS: Final[tuple[str, ...]] = (
     "best seller",
@@ -72,18 +79,21 @@ _WHITESPACE = re.compile(r"\s+")
 
 _LISTING_PROMPT: Final[str] = """You write Amazon product descriptions for a print-on-demand store.
 Each description is what a buyer reads on the product page. It must sell the
-product, not describe the picture that will be printed.
+shirt: catchy, buyer-facing, and true to the print that will ship.
 
 RULES
 - Write 2-4 sentences of plain text. No HTML, markdown, bullet points or emojis.
-- Start with who the design is for, or with the design or headline.
+- Start with who the design is for, or with the attitude of the headline.
 - Say when to wear or give it.
 - Do not name the garment colour. Do not open with the shirt, such as
   "A Dark Heather t-shirt" or "a jet black t-shirt". The photos already show
   the colour and the garment.
 - Do not describe the scene, illustration, artwork, mockup, design file or prompt.
-- A text-only shirt has no picture. Describe the words. Do not invent people,
-  objects, or a scene.
+- Stay true to the locked shirt. A text-only shirt has no picture: sell the
+  line, do not invent people, objects, or a scene. A pictorial shirt may name
+  only the subject that is on the print.
+- Do not catalogue the lettering. Never write "the words", "the word", or
+  "the phrase" as a list of what is printed.
 - Do not invent material, size, price, shipping, discounts, warranties or claims
   such as "best seller" or "perfect gift".
 - Do not name a brand, franchise, team or trademark.
@@ -92,8 +102,10 @@ RULES
 
 BAD: "A jet black t-shirt with a skeleton doing yoga on a beach towel." The
 photos already show the shirt, and the sentence describes the picture.
-GOOD: "For siblings: the words Siblings and Always. Wear it to a family
-gathering or give it to a brother or a sister."
+BAD: "For siblings: the words Siblings and Always." That catalogues the print.
+GOOD: "For brothers and sisters who still finish each other's sentences:
+Siblings Always. Wear it to the next family gathering or give it to the one
+who knows you best."
 
 Return ONLY valid JSON with this shape:
 {"listings":[{"index":1,"description":"..."}]}
@@ -184,6 +196,8 @@ def _clean_description(value: Any) -> str | None:
         return None
     lowered = text.lower()
     if any(phrase in lowered for phrase in _SCENE_PHRASES):
+        return None
+    if any(phrase in lowered for phrase in _LITERAL_PHRASES):
         return None
     if any(claim in lowered for claim in _BANNED_CLAIMS):
         return None
@@ -443,13 +457,23 @@ class ListingImageWriter:
                 lines.append(text.strip())
         known = ", ".join(lines) if lines else "none"
         style = brief_row.get("silhouette") or brief_row.get("layout_type") or "the shirt"
+        audience_raw = brief_row.get("audience")
+        audience = audience_raw.strip() if isinstance(audience_raw, str) else ""
+        concept_raw = brief_row.get("concept")
+        concept = concept_raw.strip() if isinstance(concept_raw, str) else ""
+        who = audience or "the buyer"
+        idea = concept or "this design"
         prompt = (
-            "Look at this finished print file and write the product description a buyer reads. "
-            "Describe only what is visible in the image. "
+            "Look at this finished print file and write a catchy Amazon product description "
+            "that sells the shirt. The print is the truth: only name lettering and pictures "
+            "that are visible. "
             f"The shirt style is {style}. "
-            f"The words drawn on it, spelled correctly, are: {known}. "
-            "If the print is only words, describe those words. Do not add people, objects, "
-            "or a scene. If a picture is visible, name only what is in the picture. "
+            f"The printed lines, spelled correctly, are: {known}. "
+            f"Who it is for: {who}. "
+            f"The design idea: {idea}. "
+            "Sell the attitude of the line. Do not say 'the words', 'the word', or "
+            "'the phrase', and do not catalogue the lettering. Do not invent people, "
+            "objects, or a scene that is not on the print. "
             "Write 2 to 4 sentences of plain text. No HTML, markdown, or quotation marks "
             "around the whole description. Do not name the garment colour. Do not open "
             "with the shirt. Do not say 'this image' or 'the illustration'. "
