@@ -61,6 +61,10 @@ class DesignBriefResolverTest {
         MockitoAnnotations.openMocks(this);
         when(celeryTaskDispatcher.dispatchGenerateSingleBriefImage(anyInt()))
                 .thenReturn(Uni.createFrom().voidItem());
+        when(celeryTaskDispatcher.dispatchRegenerateListingDescription(anyInt(), anyString()))
+                .thenReturn(Uni.createFrom().item("task-rewrite-1"));
+        when(celeryTaskDispatcher.awaitListingRewrite(anyString()))
+                .thenReturn(Uni.createFrom().item("Fresh copy for Sunday mornings."));
         when(securityIdentity.isAnonymous()).thenReturn(false);
         when(materialRecommendationReader.read(any()))
                 .thenReturn(List.of());
@@ -770,6 +774,53 @@ class DesignBriefResolverTest {
 
         GraphQLException ex = assertThrows(GraphQLException.class,
                 () -> designBriefResolver.requestRegeneration(1, "feedback", null, null));
+        assertEquals("Authentication required", ex.getMessage());
+    }
+
+    @Test
+    void testRegenerateListingDescription_ReturnsTheRewrittenCopy() throws GraphQLException {
+        DesignBrief brief = makeBrief(7, "Powered by Coffee", "dtf_apparel");
+        brief.listingDescription = "Old copy.";
+        when(designBriefRepository.findById(7L)).thenReturn(brief);
+
+        DesignBriefSummary result = designBriefResolver.regenerateListingDescription(
+                7, "  Mention Sunday mornings.  ");
+
+        assertNotNull(result);
+        assertEquals("Fresh copy for Sunday mornings.", result.getListingDescription());
+        verify(celeryTaskDispatcher).dispatchRegenerateListingDescription(7, "Mention Sunday mornings.");
+        verify(celeryTaskDispatcher).awaitListingRewrite("task-rewrite-1");
+    }
+
+    @Test
+    void testRegenerateListingDescription_AllowsBlankGuidance() throws GraphQLException {
+        DesignBrief brief = makeBrief(7, "Powered by Coffee", "dtf_apparel");
+        when(designBriefRepository.findById(7L)).thenReturn(brief);
+
+        DesignBriefSummary result = designBriefResolver.regenerateListingDescription(7, "   ");
+
+        assertNotNull(result);
+        assertEquals("Fresh copy for Sunday mornings.", result.getListingDescription());
+        verify(celeryTaskDispatcher).dispatchRegenerateListingDescription(7, "");
+    }
+
+    @Test
+    void testRegenerateListingDescription_ReturnsNullForMissingBrief() throws GraphQLException {
+        when(designBriefRepository.findById(999L)).thenReturn(null);
+
+        DesignBriefSummary result = designBriefResolver.regenerateListingDescription(
+                999, "Mention Sunday mornings.");
+
+        assertNull(result);
+        verify(celeryTaskDispatcher, never()).dispatchRegenerateListingDescription(anyInt(), anyString());
+    }
+
+    @Test
+    void testRegenerateListingDescription_ThrowsAuthenticationRequired_WhenAnonymous() {
+        when(securityIdentity.isAnonymous()).thenReturn(true);
+
+        GraphQLException ex = assertThrows(GraphQLException.class,
+                () -> designBriefResolver.regenerateListingDescription(7, "Mention Sunday mornings."));
         assertEquals("Authentication required", ex.getMessage());
     }
 

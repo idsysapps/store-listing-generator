@@ -113,3 +113,18 @@ class TestImageStorageClient:
         assert mock_s3.put_object.call_count == 1
         assert keys["raw"] is not None and "raw" in keys["raw"]
         assert keys.get("transparent") is None
+
+    def test_download_reads_the_object_body(self) -> None:
+        mock_s3 = _mock_s3_client()
+        body = MagicMock()
+        body.read.return_value = b"\x89PNG\r\n\x1a\n" + b"\x02" * 20
+        mock_s3.get_object.return_value = {"Body": body}
+        client = ImageStorageClient(s3_client=mock_s3, bucket="test-bucket")
+
+        image = client.download("designs/2026/09/dtf_apparel/7_transparent.png")
+
+        mock_s3.get_object.assert_called_once_with(
+            Bucket="test-bucket",
+            Key="designs/2026/09/dtf_apparel/7_transparent.png",
+        )
+        assert image.startswith(b"\x89PNG")

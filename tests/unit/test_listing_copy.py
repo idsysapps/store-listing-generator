@@ -22,9 +22,11 @@ from store_listing.orchestration.listing_copy import (
     ListingImageWriter,
     build_listing_copy_entries,
     build_listing_copy_prompt,
+    build_listing_rewrite_prompt,
     fallback_listing_description,
     listing_copy_enabled,
     parse_listing_copy_response,
+    regenerate_stored_listing,
     write_batch_listing_copy,
 )
 
@@ -93,6 +95,7 @@ class TestEntries:
         assert entries[0]["headline"] == "POWERED BY COFFEE"
         assert "color" not in (entries[0]["primary_material"] or {})
         assert entries[0]["specific_products"] == ["t-shirt"]
+        assert entries[0]["reasoning"] == "evergreen"
 
     def test_the_entry_does_not_carry_the_scene_prompt(self) -> None:
         entry = build_listing_copy_entries([_brief()])[0]
@@ -424,6 +427,7 @@ class TestListingFromThePrint:
                 "tagline_text": "Always",
                 "audience": "siblings of all ages",
                 "concept": "The Sibling Bond",
+                "reasoning": "evergreen family bond apparel",
             },
         )
 
@@ -437,6 +441,33 @@ class TestListingFromThePrint:
         assert "sell" in prompt or "catchy" in prompt
         assert "do not say" in prompt and "the words" in prompt
         assert "siblings of all ages" in prompt
+        assert "evergreen family bond apparel" in prompt
+
+    def test_optional_guidance_is_passed_to_the_vision_prompt(self) -> None:
+        description = (
+            "For coffee lovers on Sunday mornings: Powered by Coffee. Wear it "
+            "after Mass or give it to the friend who runs on espresso."
+        )
+        client = _vision(description)
+        writer = ListingImageWriter(client=client, model="vision")
+
+        result = writer.describe(
+            _png(),
+            {
+                "headline_text": "POWERED BY COFFEE",
+                "concept": "Powered by Coffee",
+                "audience": "coffee lovers",
+                "reasoning": "evergreen caffeine culture",
+            },
+            guidance="Mention Sunday mornings.",
+        )
+
+        assert result == description
+        prompt = client.chat.completions.create.call_args.kwargs["messages"][0]["content"][0][
+            "text"
+        ]
+        assert "Mention Sunday mornings." in prompt
+        assert "evergreen caffeine culture" in prompt
 
     def test_a_literal_catalogue_of_the_lettering_is_not_used(self) -> None:
         client = _vision(
@@ -459,3 +490,147 @@ class TestListingFromThePrint:
         assert (
             writer.describe(_png(), {"headline_text": "Siblings", "tagline_text": "Always"}) is None
         )
+
+
+def _listing_row(**overrides: Any) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "id": 7,
+        "concept": "Powered by Coffee",
+        "product_type": "dtf_apparel",
+        "specific_products": ["t-shirt"],
+        "audience": "coffee lovers",
+        "reasoning": "evergreen caffeine culture",
+        "visual_style": "warm cream and brown palette",
+        "headline_text": "POWERED BY COFFEE",
+        "tagline_text": None,
+        "kicker_text": None,
+        "subtitle_text": None,
+        "footer_text": None,
+        "silhouette": "dictionary",
+        "layout_type": "text_only",
+        "recommended_materials": [_material()],
+        "listing_description": ("For coffee lovers, a warm design for slow mornings and espresso."),
+        "image_key_transparent": "designs/7_transparent.png",
+        "image_key_raw": "designs/7_raw.png",
+    }
+    row.update(overrides)
+    return row
+
+
+class TestRegenerateStoredListing:
+    def test_the_prompt_carries_the_guidance_and_the_current_copy(self) -> None:
+        prompt = build_listing_rewrite_prompt(
+            _brief(),
+            guidance="Mention Sunday mornings.",
+            current="A Dark Heather t-shirt for coffee lovers, featuring a warm design.",
+        )
+        user = prompt[1]["content"].lower()
+        system = prompt[0]["content"].lower()
+
+        assert "mention sunday mornings." in user
+        assert "dark heather" in user
+        assert "garment colour" in system
+        assert "guidance" in system
+        assert "reasoning" in user or "evergreen" in user
+
+    def test_vision_rewrites_from_the_finished_print(self) -> None:
+        description = (
+            "For coffee lovers on Sunday mornings: Powered by Coffee. Wear it "
+            "after Mass or give it to the friend who runs on espresso."
+        )
+        db = MagicMock()
+        db.get_listing_brief.return_value = _listing_row()
+        storage = MagicMock()
+        storage.download.return_value = _png()
+        writer = ListingImageWriter(client=_vision(description), model="vision")
+
+        result = regenerate_stored_listing(
+            db,
+            7,
+            "Mention Sunday mornings.",
+            listing_writer=writer,
+            storage=storage,
+        )
+
+        assert result["status"] == "success"
+        assert result["listing_description"] == description
+        storage.download.assert_called_once_with("designs/7_transparent.png")
+        db.update_brief_listing_description.assert_called_once_with(7, description)
+
+    def test_text_fallback_when_there_is_no_print(self) -> None:
+        db = MagicMock()
+        db.get_listing_brief.return_value = _listing_row(
+            image_key_transparent=None,
+            image_key_raw=None,
+        )
+        llm = MagicMock()
+        llm.with_raw_response.create.return_value = _raw(
+            {
+                "listings": [
+                    {
+                        "index": 1,
+                        "description": (
+                            "For coffee lovers on Sunday mornings, a warm design. "
+                            "Wear it after Mass or give it to the friend who runs on espresso."
+                        ),
+                    }
+                ]
+            }
+        )
+
+        result = regenerate_stored_listing(
+            db,
+            7,
+            "Mention Sunday mornings.",
+            llm_completions=llm,
+            model="test-model",
+        )
+
+        description = result["listing_description"]
+        assert result["status"] == "success"
+        assert "sunday mornings" in description.lower()
+        assert "dark heather" not in description.lower()
+        db.update_brief_listing_description.assert_called_once_with(7, description)
+
+    def test_excluded_guidance_is_not_sent_to_the_model(self) -> None:
+        db = MagicMock()
+        db.get_listing_brief.return_value = _listing_row()
+        writer = MagicMock()
+        llm = MagicMock()
+
+        result = regenerate_stored_listing(
+            db,
+            7,
+            "Make it a tarot shirt.",
+            listing_writer=writer,
+            storage=MagicMock(),
+            llm_completions=llm,
+            model="test-model",
+        )
+
+        assert result["status"] == "rejected"
+        writer.describe.assert_not_called()
+        llm.with_raw_response.create.assert_not_called()
+        db.update_brief_listing_description.assert_not_called()
+
+    def test_blank_guidance_still_rewrites_from_the_print(self) -> None:
+        description = (
+            "For coffee lovers: Powered by Coffee. Wear it on slow mornings or "
+            "give it to the friend who never skips the brew."
+        )
+        db = MagicMock()
+        db.get_listing_brief.return_value = _listing_row()
+        storage = MagicMock()
+        storage.download.return_value = _png()
+        writer = ListingImageWriter(client=_vision(description), model="vision")
+
+        result = regenerate_stored_listing(
+            db,
+            7,
+            "",
+            listing_writer=writer,
+            storage=storage,
+        )
+
+        assert result["status"] == "success"
+        assert result["listing_description"] == description
