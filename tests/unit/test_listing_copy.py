@@ -120,6 +120,9 @@ class TestPrompt:
         assert "use the primary material's colour" not in system
         assert "a white t-shirt" not in system
         assert "a dark heather t-shirt" in system
+        assert "catchy" in system or "sell" in system
+        assert "the words siblings and always" in system
+        assert "finish each other's sentences" in system or "finish each others sentences" in system
 
     def test_the_prompt_has_a_plain_text_output_shape(self) -> None:
         prompt = build_listing_copy_prompt(build_listing_copy_entries([_brief()]))
@@ -403,10 +406,11 @@ def _vision(content: str) -> MagicMock:
 
 
 class TestListingFromThePrint:
-    def test_the_description_uses_the_words_visible_on_the_print(self) -> None:
+    def test_the_description_sells_the_print_without_cataloguing_the_lettering(self) -> None:
         description = (
-            "For siblings: the words Siblings and Always. Wear it when the family "
-            "is together or give it to a brother or a sister."
+            "For brothers and sisters who still finish each other's sentences: "
+            "Siblings Always. Wear it to the next family gathering or give it to "
+            "the one who knows you best."
         )
         client = _vision(description)
         writer = ListingImageWriter(client=client, model="vision")
@@ -418,16 +422,32 @@ class TestListingFromThePrint:
                 "layout_type": "text_only",
                 "headline_text": "Siblings",
                 "tagline_text": "Always",
+                "audience": "siblings of all ages",
+                "concept": "The Sibling Bond",
             },
         )
 
         assert result == description
         prompt = client.chat.completions.create.call_args.kwargs["messages"][0]["content"][0][
             "text"
-        ]
-        assert "Siblings" in prompt
-        assert "Always" in prompt
+        ].lower()
+        assert "siblings" in prompt
+        assert "always" in prompt
         assert "dictionary" in prompt
+        assert "sell" in prompt or "catchy" in prompt
+        assert "do not say" in prompt and "the words" in prompt
+        assert "siblings of all ages" in prompt
+
+    def test_a_literal_catalogue_of_the_lettering_is_not_used(self) -> None:
+        client = _vision(
+            "For siblings: the words Siblings and Always. Wear it when the family "
+            "is together or give it to a brother or a sister."
+        )
+        writer = ListingImageWriter(client=client, model="vision")
+
+        assert (
+            writer.describe(_png(), {"headline_text": "Siblings", "tagline_text": "Always"}) is None
+        )
 
     def test_an_invented_picture_reading_is_not_used(self) -> None:
         client = _vision(
