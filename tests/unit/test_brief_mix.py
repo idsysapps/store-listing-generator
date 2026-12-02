@@ -38,6 +38,9 @@ class TestEventThemeForQuery:
     def test_the_query_is_matched_case_insensitively(self) -> None:
         assert event_theme_for_query("Halloween Mug") == "halloween"
 
+    def test_a_reindeer_query_is_christmas(self) -> None:
+        assert event_theme_for_query("reindeer shirt") == "christmas"
+
 
 class TestClassifyBriefMix:
     def test_counts_seasonal_and_evergreen_briefs(self) -> None:

@@ -20,10 +20,13 @@ from typing import Any, Final, Protocol
 from store_listing.orchestration.art_direction import family_for, preset_for
 from store_listing.orchestration.brief_mix import (
     BRIEF_MIX_REGENERATE_ONCE,
+    DEVOTION_CAP_REGENERATE_ONCE,
     MAX_BRIEFS_PER_THEME,
+    MAX_DEVOTIONAL_BRIEFS,
     MIN_EVERGREEN_BRIEFS,
     classify_brief_mix,
     enforce_brief_mix,
+    enforce_devotion_cap,
     enforce_style_mix,
     event_theme_for_query,
     evergreen_count,
@@ -97,7 +100,11 @@ from store_listing.orchestration.pricing import (
 )
 from store_listing.orchestration.promotion import ORIGIN_TREND
 from store_listing.orchestration.scene_text import strip_lettering
-from store_listing.orchestration.seed_curation import PRODUCT_TAGS, _log_llm_response
+from store_listing.orchestration.seed_curation import (
+    PRODUCT_TAGS,
+    _log_llm_response,
+    inherit_parent_seasons,
+)
 from store_listing.orchestration.text_integration import (
     ATTACHABLE_CARRIERS,
     SURFACE_METHODS,
@@ -368,6 +375,10 @@ class DesignBriefDBClient(Protocol):
     def list_briefable_seeds(
         self, cooldown_days: int | None = None, limit: int | None = None
     ) -> list[BriefableCandidate]: ...
+
+    def list_trend_seeds_with_parent(self) -> list[tuple[int, str]]: ...
+
+    def assign_seed_season(self, seed_id: int, theme: str, seasonal_window_end: date) -> int: ...
 
     def list_recent_brief_concepts(self, days: int = 30) -> list[str]: ...
 
@@ -1060,6 +1071,7 @@ def generate_design_briefs(
     enabled: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     today = today or datetime.now(tz=UTC).date()
+    inherit_parent_seasons(db_client, today)
 
     candidates = db_client.list_briefable_seeds(limit=MAX_SEEDS_PER_BRIEF)
     if not candidates:
@@ -1186,6 +1198,49 @@ def generate_design_briefs(
                 kept, dropped = retry_kept, retry_dropped
                 briefs = retry_briefs
                 evergreen = retry_evergreen
+
+    kept, devotion_dropped = enforce_devotion_cap(kept)
+    if devotion_dropped:
+        logger.info(
+            "Dropped %d briefs over the devotion cap: %s",
+            len(devotion_dropped),
+            ", ".join(brief.concept for brief in devotion_dropped),
+        )
+        dropped = list(dropped) + list(devotion_dropped)
+    if devotion_dropped and DEVOTION_CAP_REGENERATE_ONCE:
+        # The model named the faith on seeds that were not devotions. Ask once
+        # more, then keep at most the devotion cap from the combined answer.
+        retry_messages = build_brief_prompt(
+            candidates,
+            context,
+            today,
+            materials=materials,
+            enabled=enabled,
+            recent_concepts=recent_concepts,
+            extra_instructions=[
+                (
+                    "The previous answer named the faith on a seed that was not a "
+                    f"devotion. Keep at most {MAX_DEVOTIONAL_BRIEFS} brief that is a "
+                    "saint, a sacrament, a rosary, or a prayer, and only when its seed "
+                    "is already a devotion. The rest are ordinary designs a wholesome "
+                    "family would wear."
+                ),
+            ],
+        )
+        retry_briefs, retry_error = _request_briefs(
+            llm_completions, model, retry_messages, enabled, materials
+        )
+        if retry_error:
+            logger.warning("The devotion retry failed: %s", retry_error)
+        if retry_briefs:
+            retry_kept, retry_dropped = enforce_brief_mix(retry_briefs, seed_themes)
+            retry_kept, style_dropped = enforce_style_mix(retry_kept)
+            merged, merged_dropped = enforce_devotion_cap(_merge_briefs(kept, retry_kept))
+            if len(merged) > len(kept):
+                kept = merged
+                dropped = (
+                    list(dropped) + list(retry_dropped) + list(style_dropped) + list(merged_dropped)
+                )
 
     # The copy mode is a batch decision too: a batch with no typographic hero
     # gets one of its shortest captions promoted, and hero briefs are capped at

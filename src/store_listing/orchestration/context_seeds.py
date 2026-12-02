@@ -38,6 +38,10 @@ class SeasonalRule:
     inject_days_before: int
     seeds: list[str]
     occurrence: Callable[[int], date] | None = None
+    # A liturgical feast injects one seed. None uses the daily calendar count.
+    seeds_per_day: int | None = None
+    # Devotions that ride with a family season, one per day, off the main rotation.
+    liturgical_seeds: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -91,15 +95,14 @@ SEASONAL_SEED_RULES: Final[dict[str, SeasonalRule]] = {
         date=(12, 25),
         inject_days_before=75,
         seeds=[
-            "nativity shirt",
             "christmas family shirt",
             "christmas eve shirt",
             "santa shirt",
             "elf shirt",
             "ugly christmas shirt",
             "christmas gift shirt",
-            "midnight mass shirt",
         ],
+        liturgical_seeds=("nativity shirt", "midnight mass shirt"),
     ),
     "valentines_day": SeasonalRule(
         date=(2, 14),
@@ -169,6 +172,7 @@ SEASONAL_SEED_RULES: Final[dict[str, SeasonalRule]] = {
             "prayer and fasting shirt",
         ],
         occurrence=lambda year: easter_sunday(year) - timedelta(days=46),
+        seeds_per_day=1,
     ),
     "easter": SeasonalRule(
         date=None,
@@ -177,7 +181,6 @@ SEASONAL_SEED_RULES: Final[dict[str, SeasonalRule]] = {
             "he is risen shirt",
             "easter family shirt",
             "easter sunday shirt",
-            "resurrection shirt",
             "easter lily shirt",
         ],
         occurrence=easter_sunday,
@@ -222,6 +225,7 @@ SEASONAL_SEED_RULES: Final[dict[str, SeasonalRule]] = {
             "communion of saints shirt",
             "patron saint shirt",
         ],
+        seeds_per_day=1,
     ),
     "guadalupe": SeasonalRule(
         date=(12, 12),
@@ -232,6 +236,7 @@ SEASONAL_SEED_RULES: Final[dict[str, SeasonalRule]] = {
             "virgen de guadalupe shirt",
             "roses of guadalupe shirt",
         ],
+        seeds_per_day=1,
     ),
 }
 
@@ -421,7 +426,11 @@ def get_seeds_to_inject(
 ) -> list[tuple[str, str]]:
     pairs: list[tuple[str, str]] = []
     for event in get_upcoming_events(today):
-        for seed in rotate_seeds(event["seeds"], today.toordinal(), per_event):
+        rule = SEASONAL_SEED_RULES[event["name"]]
+        count = per_event if rule.seeds_per_day is None else min(per_event, rule.seeds_per_day)
+        for seed in rotate_seeds(event["seeds"], today.toordinal(), count):
+            pairs.append((seed, event["name"]))
+        for seed in rotate_seeds(list(rule.liturgical_seeds), today.toordinal(), 1):
             pairs.append((seed, event["name"]))
     return pairs
 

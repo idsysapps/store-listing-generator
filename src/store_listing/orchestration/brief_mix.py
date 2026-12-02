@@ -13,6 +13,7 @@ fallback for seeds that were never tagged.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Final, Protocol
@@ -26,8 +27,11 @@ __all__ = [
     "classify_brief_mix",
     "classify_themes",
     "enforce_brief_mix",
+    "enforce_devotion_cap",
     "enforce_style_mix",
     "event_theme_for_query",
+    "is_devotion_seed",
+    "is_devotion_text",
     "known_event_names",
     "seed_themes_for_queries",
     "theme_of_queries",
@@ -79,6 +83,17 @@ MAX_BRIEFS_PER_PRESET: Final[int] = _env_int(
 MAX_BRIEFS_PER_VOICE: Final[int] = _env_int(
     "LLM_MAX_BRIEFS_PER_VOICE", DEFAULT_MAX_BRIEFS_PER_VOICE, minimum=1
 )
+# How many briefs of one batch may name a saint, a sacrament, or a prayer.
+DEFAULT_MAX_DEVOTIONAL_BRIEFS: Final[int] = 1
+# Whether a batch that names the faith too often is asked for once more.
+DEFAULT_DEVOTION_CAP_REGENERATE_ONCE: Final[bool] = True
+
+MAX_DEVOTIONAL_BRIEFS: Final[int] = _env_int(
+    "LLM_MAX_DEVOTIONAL_BRIEFS", DEFAULT_MAX_DEVOTIONAL_BRIEFS, minimum=0
+)
+DEVOTION_CAP_REGENERATE_ONCE: Final[bool] = _env_bool(
+    "LLM_DEVOTION_CAP_REGENERATE_ONCE", DEFAULT_DEVOTION_CAP_REGENERATE_ONCE
+)
 
 
 class MixableBrief(Protocol):
@@ -129,7 +144,16 @@ class BriefMix:
 # is deliberately absent: those words show up in evergreen seeds too.
 _EVENT_TOKENS: Final[dict[str, tuple[str, ...]]] = {
     "halloween": ("halloween", "spooky", "pumpkin", "witch", "skeleton", "trick or treat"),
-    "christmas": ("christmas", "xmas", "santa", "elf", "stocking", "ugly sweater", "nativity"),
+    "christmas": (
+        "christmas",
+        "xmas",
+        "santa",
+        "reindeer",
+        "elf",
+        "stocking",
+        "ugly sweater",
+        "nativity",
+    ),
     "valentines_day": ("valentine", "galentine", "couples matching"),
     "mothers_day": ("mother's day", "mothers day", "mama bear", "plant mom", "best mom"),
     "fathers_day": ("father's day", "fathers day", "dad humor", "dad bod", "best dad", "grill dad"),
@@ -366,3 +390,108 @@ def evergreen_count(
     """How many briefs of a batch are not tied to an event."""
     themes = set(seasonal_themes) if seasonal_themes is not None else known_event_names()
     return sum(1 for brief in briefs if _brief_theme(brief, seed_themes, themes) is None)
+
+
+# A devotion is a saint, a sacrament, or a prayer. A Christmas family shirt,
+# Santa, and an Easter lily are a season, not a devotion. Longer phrases come
+# first so "all saints" is the phrase it names.
+_DEVOTION_THEMES: Final[frozenset[str]] = frozenset(
+    {"faith", "guadalupe", "all_saints", "ash_wednesday"}
+)
+_DEVOTION_PHRASES: Final[tuple[str, ...]] = (
+    "communion of saints",
+    "midnight mass",
+    "sacred heart",
+    "bread of life",
+    "memento mori",
+    "ash wednesday",
+    "first communion",
+    "he is risen",
+    "patron saint",
+    "our lady",
+    "all saints",
+    "resurrection",
+    "confirmation",
+    "guadalupe",
+    "nativity",
+    "catholic",
+    "christian",
+    "sacrament",
+    "scripture",
+    "baptism",
+    "communion",
+    "rosary",
+    "prayer",
+    "parish",
+    "advent",
+    "church",
+    "bible",
+    "saints",
+    "saint",
+    "faith",
+    "holy",
+    "lent",
+    "mass",
+)
+_DEVOTION_PATTERN: Final[re.Pattern[str]] = re.compile(
+    rf"(?<!\w)(?:{'|'.join(re.escape(phrase) for phrase in _DEVOTION_PHRASES)})(?!\w)",
+    re.IGNORECASE,
+)
+_DEVOTION_FIELDS: Final[tuple[str, ...]] = (
+    "concept",
+    "headline_text",
+    "tagline_text",
+    "kicker_text",
+    "scene_description",
+    "subtitle_text",
+    "footer_text",
+)
+
+
+def is_devotion_text(text: str | None) -> bool:
+    """Whether the words name a saint, a sacrament, or a prayer."""
+    if not text or not text.strip():
+        return False
+    return _DEVOTION_PATTERN.search(text) is not None
+
+
+def is_devotion_seed(query: str, theme: str | None = None) -> bool:
+    """Whether a seed is a devotion, by its theme or by the words of the query."""
+    if theme in _DEVOTION_THEMES:
+        return True
+    return is_devotion_text(query)
+
+
+def _brief_is_devotion(brief: object) -> bool:
+    for name in _DEVOTION_FIELDS:
+        value = getattr(brief, name, None)
+        if isinstance(value, str) and is_devotion_text(value):
+            return True
+    return False
+
+
+def enforce_devotion_cap[T](
+    briefs: Sequence[T],
+    max_devotional: int = MAX_DEVOTIONAL_BRIEFS,
+) -> tuple[list[T], list[T]]:
+    """Keep at most a few devotions and drop the rest, the best first.
+
+    An ordinary brief is never dropped for leaving the faith unnamed. The
+    event tag does not decide this: a family seed that came back as a prayer
+    is still a devotion.
+    """
+    ordered = sorted(briefs, key=lambda brief: (-_confidence(brief), _concept(brief)))
+
+    kept: list[T] = []
+    dropped: list[T] = []
+    devotion = 0
+
+    for brief in ordered:
+        if _brief_is_devotion(brief):
+            if devotion >= max_devotional:
+                dropped.append(brief)
+                continue
+            devotion += 1
+        kept.append(brief)
+
+    return kept, dropped

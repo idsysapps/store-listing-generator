@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any, Final, Protocol
 
+from store_listing.orchestration.brief_mix import event_theme_for_query
 from store_listing.orchestration.brief_prompts import content_scope_rules
 from store_listing.orchestration.content_scope import content_rejection
 from store_listing.orchestration.context_seeds import SEASONAL_EVENT_THEME, get_upcoming_events
@@ -125,6 +126,12 @@ class CurationResult:
     event_seeds: list[EventSeed] = field(default_factory=list)
 
 
+class ParentSeasonDB(Protocol):
+    def list_trend_seeds_with_parent(self) -> list[tuple[int, str]]: ...
+
+    def assign_seed_season(self, seed_id: int, theme: str, seasonal_window_end: date) -> int: ...
+
+
 class CurationDBClient(Protocol):
     def list_pending_candidates(self) -> list[SeedCandidate]: ...
 
@@ -160,6 +167,10 @@ class CurationDBClient(Protocol):
     ) -> int: ...
 
     def insert_product_tags(self, active_seed_id: int, tags: list[str]) -> int: ...
+
+    def list_trend_seeds_with_parent(self) -> list[tuple[int, str]]: ...
+
+    def assign_seed_season(self, seed_id: int, theme: str, seasonal_window_end: date) -> int: ...
 
 
 def build_curation_prompt(
@@ -290,6 +301,64 @@ def parse_curation_response(text: str) -> CurationResult:
     return result
 
 
+def inherited_season(
+    source_seed: str | None,
+    today: date,
+    *,
+    source: str | None = None,
+) -> tuple[str, date] | None:
+    """The live event a collected query inherited from its parent, if any.
+
+    A discovery did not come from a seasonal starter. A parent whose event is
+    not in season stays a normal trend.
+    """
+    if source == DISCOVERY_SOURCE or not source_seed or not source_seed.strip():
+        return None
+    theme = event_theme_for_query(source_seed)
+    if theme is None:
+        return None
+    for event in get_upcoming_events(today):
+        if event["name"] != theme:
+            continue
+        raw_date = event.get("event_date")
+        if isinstance(raw_date, str):
+            return theme, date.fromisoformat(raw_date)
+    return None
+
+
+def _season_fields(
+    source_seed: str | None,
+    today: date,
+    *,
+    source: str | None,
+    plain_origin: str,
+) -> dict[str, Any]:
+    """Origin and, when the parent is in season, the theme and its window."""
+    season = inherited_season(source_seed, today, source=source)
+    if season is None:
+        return {"origin": plain_origin}
+    theme, window = season
+    return {"origin": ORIGIN_EVENT, "theme": theme, "seasonal_window_end": window}
+
+
+def inherit_parent_seasons(db_client: ParentSeasonDB, today: date) -> int:
+    """Retag trend seeds whose stored parent is an event in season today."""
+    rows = db_client.list_trend_seeds_with_parent()
+    if not isinstance(rows, list):
+        return 0
+    updated = 0
+    for seed_id, source_seed in rows:
+        season = inherited_season(source_seed, today)
+        if season is None:
+            continue
+        theme, window = season
+        db_client.assign_seed_season(seed_id, theme, window)
+        updated += 1
+    if updated:
+        logger.info("Inherited the parent season for %d trend seeds", updated)
+    return updated
+
+
 def curate_seeds(
     db_client: CurationDBClient,
     llm_completions: Any,
@@ -297,6 +366,7 @@ def curate_seeds(
     today: date | None = None,
 ) -> dict[str, Any]:
     today = today or datetime.now(tz=UTC).date()
+    inherit_parent_seasons(db_client, today)
 
     all_candidates = db_client.list_pending_candidates()
     if not all_candidates:
@@ -387,11 +457,19 @@ def curate_seeds(
                 rejected += 1
                 continue
 
+            plain_origin = (
+                ORIGIN_DISCOVERY if candidate.source == DISCOVERY_SOURCE else ORIGIN_TREND
+            )
             seed_id = db_client.insert_active_seed(
                 query=candidate.query,
                 promotion_score=candidate.promotion_score,
                 candidate_id=ev.id,
-                origin=(ORIGIN_DISCOVERY if candidate.source == DISCOVERY_SOURCE else ORIGIN_TREND),
+                **_season_fields(
+                    candidate.source_seed,
+                    today,
+                    source=candidate.source,
+                    plain_origin=plain_origin,
+                ),
             )
             db_client.promote_candidate(ev.id)
             db_client.insert_curation_log(
@@ -430,7 +508,12 @@ def curate_seeds(
                 query=pivot_seed,
                 promotion_score=0,
                 candidate_id=None,
-                origin=ORIGIN_PIVOT,
+                **_season_fields(
+                    candidate.source_seed,
+                    today,
+                    source=candidate.source,
+                    plain_origin=ORIGIN_PIVOT,
+                ),
             )
             db_client.insert_curation_log(
                 candidate_id=ev.id,

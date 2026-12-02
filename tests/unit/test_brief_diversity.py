@@ -11,7 +11,9 @@ from dataclasses import dataclass, field
 
 from store_listing.orchestration.brief_mix import (
     enforce_brief_mix,
+    enforce_devotion_cap,
     evergreen_count,
+    is_devotion_text,
 )
 from store_listing.orchestration.brief_prompts import (
     DESIGN_ONLY_RULES,
@@ -21,6 +23,7 @@ from store_listing.orchestration.brief_prompts import (
     SEASONAL_WORDS,
     SELLABILITY_RULES,
     VOICE_RULES,
+    content_scope_rules,
     layout_rules,
 )
 from store_listing.orchestration.design_briefs import (
@@ -184,6 +187,71 @@ class TestEnforceBriefMix:
         seed_themes = {1: "halloween", 2: None}
 
         assert evergreen_count(briefs, seed_themes) == 1
+
+
+@dataclass
+class _Copy:
+    concept: str
+    confidence: int = 80
+    headline_text: str | None = None
+    tagline_text: str | None = None
+    kicker_text: str | None = None
+    scene_description: str | None = None
+    source_seed_ids: list[int] = field(default_factory=list)
+
+
+class TestDevotionIsTheException:
+    def test_the_scope_fits_the_audience_without_naming_the_faith(self) -> None:
+        rules = content_scope_rules().lower()
+
+        assert "most designs do not name the faith" in rules
+        assert "do not turn a hobby" in rules
+        assert "leaving the faith unnamed" in rules
+        assert "only when the seed is already a devotion" in rules
+
+    def test_a_seasonal_family_shirt_is_not_a_devotion(self) -> None:
+        assert not is_devotion_text("Christmas Family")
+        assert not is_devotion_text("Santa")
+        assert not is_devotion_text("an easter lily")
+        assert not is_devotion_text("ugly sweater")
+
+    def test_a_batch_keeps_one_devotion_and_drops_the_rest(self) -> None:
+        briefs = [
+            _Copy("Rosary", confidence=90, headline_text="Daily Rosary"),
+            _Copy("Sacred Heart", confidence=70, headline_text="Sacred Heart"),
+            _Copy("Family Faith Anchor", confidence=60, headline_text="Faith"),
+            _Copy("The Bread of Life", confidence=55, headline_text="Bread"),
+            _Copy("Coffee", confidence=50, headline_text="One More Cup"),
+            _Copy("Fishing", confidence=50, headline_text="On The Water"),
+            _Copy("Softball", confidence=50, headline_text="Weekend Warrior"),
+            _Copy("Plants", confidence=40, headline_text="Houseplant"),
+        ]
+
+        kept, dropped = enforce_devotion_cap(briefs, max_devotional=1)
+
+        assert [brief.concept for brief in kept if _is_devotion(brief)] == ["Rosary"]
+        assert "Coffee" in [brief.concept for brief in kept]
+        assert "Fishing" in [brief.concept for brief in kept]
+        assert "Softball" in [brief.concept for brief in kept]
+        assert "Plants" in [brief.concept for brief in kept]
+        assert {brief.concept for brief in dropped} == {
+            "Sacred Heart",
+            "Family Faith Anchor",
+            "The Bread of Life",
+        }
+
+
+def _is_devotion(brief: _Copy) -> bool:
+    return any(
+        is_devotion_text(text)
+        for text in (
+            brief.concept,
+            brief.headline_text,
+            brief.tagline_text,
+            brief.kicker_text,
+            brief.scene_description,
+        )
+    )
 
 
 class TestSellabilityNamesABuyer:

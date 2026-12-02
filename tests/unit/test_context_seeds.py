@@ -124,6 +124,37 @@ class TestGetUpcomingEvents:
         names = [event["name"] for event in events]
         assert "guadalupe" in names
 
+    def test_a_december_day_injects_one_guadalupe_seed_and_a_family_christmas(self) -> None:
+        pairs = get_seeds_to_inject(date(2026, 12, 2))
+        guadalupe = [seed for seed, event in pairs if event == "guadalupe"]
+        christmas = [seed for seed, event in pairs if event == "christmas"]
+        family = [seed for seed in christmas if seed in SEASONAL_SEED_RULES["christmas"].seeds]
+
+        assert len(guadalupe) == 1
+        assert len(family) == 3
+        assert "nativity shirt" not in family
+        assert "midnight mass shirt" not in family
+        assert sum(seed in {"nativity shirt", "midnight mass shirt"} for seed in christmas) <= 1
+
+    def test_a_liturgical_feast_injects_one_seed(self) -> None:
+        all_saints = [
+            seed for seed, event in get_seeds_to_inject(date(2026, 10, 15)) if event == "all_saints"
+        ]
+        ash = [
+            seed
+            for seed, event in get_seeds_to_inject(date(2026, 2, 10))
+            if event == "ash_wednesday"
+        ]
+
+        assert len(all_saints) == 1
+        assert len(ash) == 1
+
+    def test_easter_keeps_one_liturgical_seed_in_the_rotation(self) -> None:
+        seeds = [seed.lower() for seed in SEASONAL_SEED_RULES["easter"].seeds]
+        liturgical = [seed for seed in seeds if "risen" in seed or "resurrection" in seed]
+
+        assert liturgical == ["he is risen shirt"]
+
 
 class TestGetSeedsToInject:
     def test_returns_seed_event_pairs(self) -> None:
