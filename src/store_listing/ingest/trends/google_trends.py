@@ -207,7 +207,8 @@ class DatabaseClient:
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT id, query, source, query_type, score, delta, promotion_score, status
+                SELECT id, query, source, query_type, score, delta, promotion_score, status,
+                       source_seed
                 FROM seed_candidates
                 WHERE status = 'pending'
                 ORDER BY promotion_score DESC
@@ -224,6 +225,7 @@ class DatabaseClient:
                 delta=row[5],
                 promotion_score=row[6],
                 status=row[7],
+                source_seed=row[8] if isinstance(row[8], str) else "",
             )
             for row in rows
         ]
@@ -305,6 +307,40 @@ class DatabaseClient:
             )
             row = cur.fetchone()
             return None if row is None else row[0]
+
+    def list_trend_seeds_with_parent(self) -> list[tuple[int, str]]:
+        """Unarchived trend seeds and the parent query they were expanded from."""
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT a.id, sc.source_seed
+                FROM active_seeds a
+                JOIN seed_candidates sc
+                    ON sc.id = a.promoted_from_candidate_id
+                WHERE a.archived_at IS NULL
+                  AND a.origin = 'trend'
+                  AND sc.source_seed IS NOT NULL
+                  AND btrim(sc.source_seed) <> ''
+                """
+            )
+            return [
+                (row[0], row[1]) for row in cur.fetchall() if isinstance(row[1], str) and row[1]
+            ]
+
+    def assign_seed_season(self, seed_id: int, theme: str, seasonal_window_end: date) -> int:
+        """Mark a trend seed as the event its parent belongs to."""
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE active_seeds
+                SET origin = 'event', theme = %s, seasonal_window_end = %s
+                WHERE id = %s
+                  AND origin = 'trend'
+                  AND archived_at IS NULL
+                """,
+                (theme, seasonal_window_end, seed_id),
+            )
+            return cur.rowcount
 
     def promote_candidate(self, candidate_id: int) -> int:
         with self.connect() as conn, conn.cursor() as cur:

@@ -56,6 +56,8 @@ DEFAULT_EVERGREEN_RESERVE: Final[int] = 10
 DEFAULT_BRIEF_SEED_SEASONAL_QUOTA: Final[int] = 6
 DEFAULT_BRIEF_SEED_EVERGREEN_QUOTA: Final[int] = 8
 DEFAULT_BRIEF_SEED_TREND_QUOTA: Final[int] = 6
+# How many devotion seeds the brief task may see in one batch.
+DEFAULT_MAX_DEVOTION_SEEDS: Final[int] = 2
 
 # Where a seed came from.
 ORIGIN_TREND: Final[str] = "trend"
@@ -109,6 +111,9 @@ BRIEF_SEED_EVERGREEN_QUOTA: Final[int] = _env_int(
 BRIEF_SEED_TREND_QUOTA: Final[int] = _env_int(
     "LLM_BRIEF_SEED_TREND_QUOTA", DEFAULT_BRIEF_SEED_TREND_QUOTA
 )
+MAX_DEVOTION_SEEDS: Final[int] = _env_int(
+    "LLM_MAX_DEVOTION_SEEDS", DEFAULT_MAX_DEVOTION_SEEDS, minimum=0
+)
 
 STARTER_SEEDS: Final[list[str]] = [
     "funny t-shirt",
@@ -139,6 +144,9 @@ class SeedCandidate:
     delta: int
     promotion_score: int
     status: str = "pending"
+    # The seed the harvester expanded. Empty when the candidate was not collected
+    # from a parent.
+    source_seed: str = ""
 
 
 @dataclass(frozen=True)
@@ -338,6 +346,7 @@ def select_briefable_seeds(
     evergreen_quota: int = BRIEF_SEED_EVERGREEN_QUOTA,
     trend_quota: int = BRIEF_SEED_TREND_QUOTA,
     today: date | None = None,
+    max_devotion_seeds: int = MAX_DEVOTION_SEEDS,
 ) -> list[ActiveSeed]:
     """The seeds the brief task may see, as a mix instead of a top list.
 
@@ -345,10 +354,15 @@ def select_briefable_seeds(
     season whenever a holiday is trending, because holiday queries are
     exactly the ones that score high in season (issue #198). Each kind of
     seed gets a quota and the rest of the slots go to the best of whatever
-    is left.
+    is left. A devotion seed fills a slot only until the devotion cap, so a
+    feast week cannot take the window from the ordinary shirts.
     """
     if limit <= 0:
         return []
+
+    # Imported here so the brief mix can stay the owner of the devotion words
+    # without a cycle through the seed pool.
+    from store_listing.orchestration.brief_mix import is_devotion_seed
 
     today = today or datetime.now(tz=UTC).date()
     live = [seed for seed in seeds if not seed.is_expired(today)]
@@ -366,15 +380,39 @@ def select_briefable_seeds(
 
     chosen: list[ActiveSeed] = []
     taken: set[int] = set()
+    devotion_left = max_devotion_seeds
+
+    def take(seed: ActiveSeed) -> bool:
+        nonlocal devotion_left
+        if seed.id in taken:
+            return False
+        if is_devotion_seed(seed.query, seed.theme):
+            if devotion_left <= 0:
+                return False
+            devotion_left -= 1
+        taken.add(seed.id)
+        chosen.append(seed)
+        return True
+
     for name in ("seasonal", "evergreen", "trend"):
-        for seed in buckets[name][: quotas[name]]:
-            chosen.append(seed)
-            taken.add(seed.id)
+        ordinary = [seed for seed in buckets[name] if not is_devotion_seed(seed.query, seed.theme)]
+        devotion = [seed for seed in buckets[name] if is_devotion_seed(seed.query, seed.theme)]
+        filled = 0
+        for seed in ordinary + devotion:
+            if filled >= quotas[name]:
+                break
+            if take(seed):
+                filled += 1
 
     if len(chosen) < limit:
         rest = [seed for seed in live if seed.id not in taken]
         rest.sort(key=lambda seed: (-seed.promotion_score, seed.query))
-        chosen.extend(rest[: limit - len(chosen)])
+        ordinary_rest = [seed for seed in rest if not is_devotion_seed(seed.query, seed.theme)]
+        devotion_rest = [seed for seed in rest if is_devotion_seed(seed.query, seed.theme)]
+        for seed in ordinary_rest + devotion_rest:
+            if len(chosen) >= limit:
+                break
+            take(seed)
 
     chosen.sort(key=lambda seed: (-seed.promotion_score, seed.query))
     return chosen

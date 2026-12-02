@@ -116,7 +116,8 @@ class TestDiscoveryHarvester:
 
     def test_wellness_does_not_ask_for_meditation(self) -> None:
         assert "meditation " not in DISCOVERY_CATEGORIES["wellness"]
-        assert "parish " in DISCOVERY_CATEGORIES["wellness"]
+        assert "parish " not in DISCOVERY_CATEGORIES["wellness"]
+        assert "walk " in DISCOVERY_CATEGORIES["wellness"]
 
     def test_a_failing_source_does_not_stop_the_harvest(self) -> None:
         db = self._db()

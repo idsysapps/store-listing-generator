@@ -54,7 +54,7 @@ DISCOVERY_CATEGORIES: Final[dict[str, tuple[str, ...]]] = {
     "home": ("houseplant ", "kitchen ", "organization "),
     "sports": ("pickleball ", "bowling ", "golf "),
     "faith": ("catholic ", "saint ", "rosary "),
-    "wellness": ("yoga ", "running ", "parish "),
+    "wellness": ("yoga ", "running ", "walk "),
     "trades": ("nurse ", "electrician ", "carpenter "),
     "travel": ("camper ", "road trip ", "beach "),
     "music": ("guitar ", "vinyl ", "band "),

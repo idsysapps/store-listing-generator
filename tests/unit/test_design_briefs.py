@@ -876,6 +876,18 @@ class TestGenerateDesignBriefs:
         assert result["reason"] == "no briefable seeds"
         assert result["briefable"] == 0
 
+    def test_generation_retags_a_collected_christmas_seed_first(self) -> None:
+        db = self._mock_db()
+        db.list_trend_seeds_with_parent.return_value = [(9, "santa shirt")]
+
+        generate_design_briefs(db, MagicMock(), "test-model", today=date(2026, 12, 2))
+
+        db.assign_seed_season.assert_called_once_with(9, "christmas", date(2026, 12, 25))
+        assert (
+            db.list_briefable_seeds.call_args_list[0] == db.list_briefable_seeds.call_args_list[-1]
+        )
+        assert db.method_calls[0][0] == "list_trend_seeds_with_parent"
+
     def test_a_model_the_endpoint_does_not_serve_is_reported_clearly(self) -> None:
         # The cluster pointed at a model the DGX proxy does not serve, so
         # every brief call failed with a generic LLM error that did not say
@@ -2234,6 +2246,48 @@ class TestTheTextIsAskedForAgain:
             "content"
         ]
         assert "brand" in second_prompt.lower()
+
+    def _wearable(self, concept: str, headline: str, confidence: int) -> dict:
+        return {
+            "concept": concept,
+            "product_type": "dtf_apparel",
+            "confidence": confidence,
+            "source_seed_ids": [1],
+            "layout_type": "text_top",
+            "headline_text": headline,
+            "scene_description": "a flat graphic of the idea",
+        }
+
+    def test_extra_devotions_are_asked_for_again(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("store_listing.orchestration.design_briefs.MIN_EVERGREEN_BRIEFS", 0)
+        llm = MagicMock()
+        llm.with_raw_response.create.side_effect = [
+            self._raw(
+                {
+                    "briefs": [
+                        self._wearable("Daily Rosary", "Daily Rosary", 90),
+                        self._wearable("Sacred Heart", "Sacred Heart", 40),
+                        self._wearable("One More Cup", "One More Cup", 80),
+                    ]
+                }
+            ),
+            self._raw({"briefs": [self._wearable("On The Water", "On The Water", 70)]}),
+        ]
+        db = self._mock_db()
+
+        result = generate_design_briefs(db, llm, "test-model", today=date(2026, 10, 1))
+
+        assert llm.with_raw_response.create.call_count == 2
+        second_prompt = llm.with_raw_response.create.call_args_list[1].kwargs["messages"][0][
+            "content"
+        ]
+        assert "was not a devotion" in second_prompt
+        stored = [call.kwargs["concept"] for call in db.insert_design_brief.call_args_list]
+        assert "Daily Rosary" in stored
+        assert "One More Cup" in stored
+        assert "On The Water" in stored
+        assert "Sacred Heart" not in stored
+        assert result["briefs_created"] == 3
 
     def test_the_voice_is_stored_with_the_brief(self) -> None:
         llm = MagicMock()

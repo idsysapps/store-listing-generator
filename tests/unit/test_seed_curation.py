@@ -13,6 +13,7 @@ from store_listing.orchestration.seed_curation import (
     CurationResult,
     build_curation_prompt,
     curate_seeds,
+    inherit_parent_seasons,
     parse_curation_response,
 )
 
@@ -24,6 +25,7 @@ def _candidate(
     query_type: str = "rising",
     score: int = 100,
     delta: int = 5000,
+    source_seed: str = "",
 ) -> SeedCandidate:
     return SeedCandidate(
         id=cid,
@@ -34,6 +36,7 @@ def _candidate(
         delta=delta,
         promotion_score=5000,
         status="pending",
+        source_seed=source_seed,
     )
 
 
@@ -331,6 +334,118 @@ class TestCurateSeeds:
             query="dad jokes shirt", promotion_score=5000, candidate_id=42, origin="trend"
         )
         db.promote_candidate.assert_called_with(42)
+
+    def test_a_christmas_expansion_keeps_the_parent_season(self) -> None:
+        candidates = [
+            _candidate(42, "reindeer shirt", source_seed="christmas family shirt"),
+        ]
+        db = self._mock_db(candidates=candidates)
+        llm = self._mock_llm(
+            _eval_response(
+                [{"id": 42, "action": "PROMOTE", "reasoning": "seasonal buyer"}],
+            )
+        )
+
+        curate_seeds(db, llm, "test-model", today=date(2026, 12, 2))
+
+        db.insert_active_seed.assert_any_call(
+            query="reindeer shirt",
+            promotion_score=5000,
+            candidate_id=42,
+            origin="event",
+            theme="christmas",
+            seasonal_window_end=date(2026, 12, 25),
+        )
+
+    def test_an_out_of_season_parent_stays_a_trend(self) -> None:
+        candidates = [
+            _candidate(42, "reindeer shirt", source_seed="christmas family shirt"),
+        ]
+        db = self._mock_db(candidates=candidates)
+        llm = self._mock_llm(
+            _eval_response(
+                [{"id": 42, "action": "PROMOTE", "reasoning": "seasonal buyer"}],
+            )
+        )
+
+        curate_seeds(db, llm, "test-model", today=date(2026, 8, 10))
+
+        kwargs = db.insert_active_seed.call_args.kwargs
+        assert kwargs["origin"] == "trend"
+        assert kwargs.get("theme") is None
+
+    def test_a_pivot_of_a_christmas_expansion_keeps_the_season(self) -> None:
+        candidates = [
+            _candidate(10, "christmas family shirt", source_seed="christmas family shirt"),
+        ]
+        db = self._mock_db(candidates=candidates)
+        llm = self._mock_llm(
+            _eval_response(
+                [
+                    {
+                        "id": 10,
+                        "action": "PIVOT",
+                        "reasoning": "sharper buyer",
+                        "pivot_to": "reindeer shirt",
+                    },
+                ]
+            )
+        )
+
+        curate_seeds(db, llm, "test-model", today=date(2026, 12, 2))
+
+        db.insert_active_seed.assert_any_call(
+            query="reindeer shirt",
+            promotion_score=0,
+            candidate_id=None,
+            origin="event",
+            theme="christmas",
+            seasonal_window_end=date(2026, 12, 25),
+        )
+
+    def test_a_discovery_does_not_inherit_a_season(self) -> None:
+        candidates = [
+            _candidate(
+                7,
+                "reindeer shirt",
+                source="discovery",
+                source_seed="christmas family shirt",
+            ),
+        ]
+        db = self._mock_db(candidates=candidates)
+        llm = self._mock_llm(
+            _eval_response([{"id": 7, "action": "PROMOTE", "reasoning": "fresh idea"}]),
+        )
+
+        curate_seeds(db, llm, "test-model", today=date(2026, 12, 2))
+
+        db.insert_active_seed.assert_any_call(
+            query="reindeer shirt",
+            promotion_score=5000,
+            candidate_id=7,
+            origin="discovery",
+        )
+
+    def test_an_already_promoted_christmas_expansion_is_retagaged(self) -> None:
+        db = MagicMock()
+        db.list_trend_seeds_with_parent.return_value = [
+            (9, "christmas family shirt"),
+            (10, "funny t-shirt"),
+        ]
+
+        updated = inherit_parent_seasons(db, date(2026, 12, 2))
+
+        assert updated == 1
+        db.assign_seed_season.assert_called_once_with(9, "christmas", date(2026, 12, 25))
+
+    def test_an_out_of_season_parent_is_left_as_a_trend(self) -> None:
+        db = MagicMock()
+        db.list_trend_seeds_with_parent.return_value = [(9, "christmas family shirt")]
+
+        updated = inherit_parent_seasons(db, date(2026, 8, 10))
+
+        assert updated == 0
+        db.assign_seed_season.assert_not_called()
 
     def test_an_excluded_trend_is_rejected_instead_of_promoted(self) -> None:
         candidates = [_candidate(42, "tarot reading shirt")]

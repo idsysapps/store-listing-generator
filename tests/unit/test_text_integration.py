@@ -1154,6 +1154,12 @@ class _DB:
     def list_recent_brief_concepts(self, days: int = 30) -> list[str]:
         return []
 
+    def list_trend_seeds_with_parent(self) -> list[tuple[int, str]]:
+        return []
+
+    def assign_seed_season(self, seed_id: int, theme: str, seasonal_window_end: date) -> int:
+        return 0
+
 
 class _Recorder:
     def __init__(self, value: Any) -> None:

@@ -140,8 +140,8 @@ def test_upsert_seed_candidate_returns_existing_when_conflict_locked() -> None:
 def test_list_pending_candidates_returns_seed_candidates() -> None:
     cursor = FakeCursor()
     cursor.fetchall_value = [
-        (1, "mom shirt", "google", "rising", 0, 12000, 12000, "pending"),
-        (2, "pickleball", "google", "top", 80, 0, 80, "pending"),
+        (1, "mom shirt", "google", "rising", 0, 12000, 12000, "pending", "christmas family shirt"),
+        (2, "pickleball", "google", "top", 80, 0, 80, "pending", ""),
     ]
     with connected_db(cursor) as (db, _conn):
         result = db.list_pending_candidates()
@@ -156,6 +156,7 @@ def test_list_pending_candidates_returns_seed_candidates() -> None:
             delta=12000,
             promotion_score=12000,
             status="pending",
+            source_seed="christmas family shirt",
         ),
         SeedCandidate(
             id=2,
@@ -166,8 +167,32 @@ def test_list_pending_candidates_returns_seed_candidates() -> None:
             delta=0,
             promotion_score=80,
             status="pending",
+            source_seed="",
         ),
     ]
+    sql, _params = cursor.executed_params[0]
+    assert "source_seed" in sql
+
+
+def test_list_trend_seeds_with_parent_reads_the_stored_parent() -> None:
+    cursor = FakeCursor()
+    cursor.fetchall_value = [(9, "christmas family shirt")]
+    with connected_db(cursor) as (db, _conn):
+        assert db.list_trend_seeds_with_parent() == [(9, "christmas family shirt")]
+
+    sql, _params = cursor.executed_params[0]
+    assert "source_seed" in sql
+    assert "origin = 'trend'" in sql
+
+
+def test_assign_seed_season_sets_the_event_and_the_window() -> None:
+    cursor = FakeCursor()
+    with connected_db(cursor) as (db, _conn):
+        db.assign_seed_season(9, "christmas", date(2026, 12, 25))
+
+    sql, params = cursor.executed_params[0]
+    assert "origin = 'event'" in sql
+    assert params == ("christmas", date(2026, 12, 25), 9)
 
 
 def test_cross_seed_counts_groups_by_query() -> None:

@@ -6,6 +6,7 @@ rule the season takes every slot, so the pool has to keep both.
 
 from datetime import date
 
+from store_listing.orchestration.brief_mix import is_devotion_seed
 from store_listing.orchestration.context_seeds import (
     EVERGREEN_SEED_RULES,
     get_evergreen_seeds_to_inject,
@@ -277,6 +278,37 @@ class TestSelectBriefableSeeds:
         chosen = select_briefable_seeds(seeds, limit=20)
 
         assert len(chosen) == 2
+
+    def test_a_devotion_does_not_take_the_window(self) -> None:
+        seeds = [
+            _seed(
+                1, "our lady of guadalupe shirt", score=5000, origin="calendar", theme="guadalupe"
+            ),
+            _seed(2, "rosary shirt", score=4000, origin="evergreen", theme="faith"),
+            _seed(3, "nativity shirt", score=3000, origin="calendar", theme="christmas"),
+            _seed(4, "midnight mass shirt", score=3000, origin="calendar", theme="christmas"),
+            _seed(5, "catholic mom shirt", score=2000, origin="discovery"),
+            _seed(6, "cat lover shirt", score=10, origin="evergreen", theme="pets"),
+            _seed(7, "fishing shirt", score=10, origin="evergreen", theme="hobbies"),
+            _seed(8, "santa shirt", score=10, origin="calendar", theme="christmas"),
+            _seed(9, "christmas family shirt", score=10, origin="calendar", theme="christmas"),
+        ]
+
+        chosen = select_briefable_seeds(
+            seeds,
+            limit=20,
+            seasonal_quota=6,
+            evergreen_quota=8,
+            trend_quota=6,
+        )
+        queries = [seed.query for seed in chosen]
+        devotion = [seed for seed in chosen if is_devotion_seed(seed.query, seed.theme)]
+
+        assert len(devotion) <= 2
+        assert "cat lover shirt" in queries
+        assert "fishing shirt" in queries
+        assert "santa shirt" in queries
+        assert "christmas family shirt" in queries
 
     def test_the_limit_is_respected(self) -> None:
         seeds = [
