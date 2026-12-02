@@ -30,6 +30,7 @@ from store_listing.orchestration.brief_mix import (
     enforce_style_mix,
     event_theme_for_query,
     evergreen_count,
+    known_event_names,
 )
 from store_listing.orchestration.brief_prompts import (
     DESIGN_ONLY_RULES,
@@ -1063,6 +1064,43 @@ def offered_materials(
     return db_client.list_active_materials()
 
 
+def _event_themes_of(
+    briefs: Sequence[Any],
+    seed_themes: dict[int, str | None],
+) -> set[str]:
+    """The live events a batch's source seeds belong to."""
+    names = known_event_names()
+    found: set[str] = set()
+    for brief in briefs:
+        for seed_id in brief.source_seed_ids:
+            theme = seed_themes.get(seed_id)
+            if theme is not None and theme in names:
+                found.add(theme)
+                break
+    return found
+
+
+def _missing_live_events(
+    context: list[dict[str, Any]],
+    candidates: Sequence[BriefableCandidate],
+    briefs: Sequence[Any],
+    seed_themes: dict[int, str | None],
+) -> list[str]:
+    """Live events that were offered as seeds and are missing from the batch."""
+    offered = {
+        theme
+        for candidate in candidates
+        if (theme := seed_themes.get(candidate.active_seed_id)) is not None
+    }
+    present = _event_themes_of(briefs, seed_themes)
+    missing: list[str] = []
+    for event in context:
+        name = event.get("name")
+        if isinstance(name, str) and name in offered and name not in present:
+            missing.append(name)
+    return missing
+
+
 def generate_design_briefs(
     db_client: DesignBriefDBClient,
     llm_completions: Any,
@@ -1198,6 +1236,43 @@ def generate_design_briefs(
                 kept, dropped = retry_kept, retry_dropped
                 briefs = retry_briefs
                 evergreen = retry_evergreen
+
+    missing_events = _missing_live_events(context, candidates, kept, seed_themes)
+    if missing_events:
+        # The seasonal slots were offered and the answer skipped them. Ask once
+        # more for the live event before shipping a December batch of Halloween.
+        named = ", ".join(missing_events)
+        logger.info("Asking for the live event again: %s", named)
+        retry_messages = build_brief_prompt(
+            candidates,
+            context,
+            today,
+            materials=materials,
+            enabled=enabled,
+            recent_concepts=recent_concepts,
+            extra_instructions=[
+                (
+                    f"The previous answer had no brief for {named}. Write shirt designs "
+                    f"from the {named} seeds. A batch keeps at most {MAX_BRIEFS_PER_THEME} "
+                    "briefs for one event."
+                ),
+            ],
+        )
+        try:
+            retry_briefs, retry_error = _request_briefs(
+                llm_completions, model, retry_messages, enabled, materials
+            )
+        except LLMResponseParseError as exc:
+            logger.warning("The live-event retry could not be read: %s", exc)
+            retry_briefs, retry_error = None, str(exc)
+        if retry_error:
+            logger.warning("The live-event retry failed: %s", retry_error)
+        if retry_briefs:
+            retry_kept, retry_dropped = enforce_brief_mix(retry_briefs, seed_themes)
+            if set(missing_events) <= _event_themes_of(retry_kept, seed_themes):
+                kept, dropped = retry_kept, retry_dropped
+                briefs = retry_briefs
+                evergreen = evergreen_count(kept, seed_themes)
 
     kept, devotion_dropped = enforce_devotion_cap(kept)
     if devotion_dropped:
