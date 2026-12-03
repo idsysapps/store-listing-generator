@@ -876,6 +876,84 @@ class TestGenerateDesignBriefs:
         assert result["reason"] == "no briefable seeds"
         assert result["briefable"] == 0
 
+    def _wearable(self, concept: str, headline: str, seed_id: int) -> dict:
+        return {
+            "concept": concept,
+            "product_type": "dtf_apparel",
+            "confidence": 80,
+            "source_seed_ids": [seed_id],
+            "layout_type": "text_top",
+            "headline_text": headline,
+            "scene_description": "a flat graphic of the idea",
+        }
+
+    def test_a_missing_christmas_brief_is_asked_for_again(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("store_listing.orchestration.design_briefs.MIN_EVERGREEN_BRIEFS", 0)
+        candidates = [
+            BriefableCandidate(
+                active_seed_id=1,
+                query="elf shirt",
+                source="google",
+                query_type="rising",
+                score=80,
+                delta=10,
+                promotion_score=4500,
+                origin="event",
+                theme="christmas",
+            ),
+            _briefable(2, "funny t-shirt"),
+        ]
+        llm = MagicMock()
+        llm.with_raw_response.create.side_effect = [
+            self._raw({"briefs": [self._wearable("One More Cup", "One More Cup", 2)]}),
+            self._raw({"briefs": [self._wearable("The Shop Elf", "The Shop Elf", 1)]}),
+        ]
+        db = self._mock_db(candidates)
+
+        result = generate_design_briefs(db, llm, "test-model", today=date(2026, 12, 2))
+
+        assert llm.with_raw_response.create.call_count == 2
+        second_prompt = llm.with_raw_response.create.call_args_list[1].kwargs["messages"][0][
+            "content"
+        ]
+        assert "christmas" in second_prompt.lower()
+        stored = [call.kwargs["concept"] for call in db.insert_design_brief.call_args_list]
+        assert stored == ["The Shop Elf"]
+        assert result["briefs_created"] == 1
+
+    def test_an_unreadable_christmas_retry_keeps_the_first_batch(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("store_listing.orchestration.design_briefs.MIN_EVERGREEN_BRIEFS", 0)
+        candidates = [
+            BriefableCandidate(
+                active_seed_id=1,
+                query="elf shirt",
+                source="google",
+                query_type="rising",
+                score=80,
+                delta=10,
+                promotion_score=4500,
+                origin="event",
+                theme="christmas",
+            ),
+            _briefable(2, "funny t-shirt"),
+        ]
+        llm = MagicMock()
+        llm.with_raw_response.create.side_effect = [
+            self._raw({"briefs": [self._wearable("One More Cup", "One More Cup", 2)]}),
+            self._raw_text("Let's generate the JSON."),
+        ]
+        db = self._mock_db(candidates)
+
+        result = generate_design_briefs(db, llm, "test-model", today=date(2026, 12, 2))
+
+        stored = [call.kwargs["concept"] for call in db.insert_design_brief.call_args_list]
+        assert stored == ["One More Cup"]
+        assert result["briefs_created"] == 1
+
     def test_generation_retags_a_collected_christmas_seed_first(self) -> None:
         db = self._mock_db()
         db.list_trend_seeds_with_parent.return_value = [(9, "santa shirt")]

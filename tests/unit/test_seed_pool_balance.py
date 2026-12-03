@@ -310,6 +310,56 @@ class TestSelectBriefableSeeds:
         assert "santa shirt" in queries
         assert "christmas family shirt" in queries
 
+    def test_a_christmas_shirt_fills_a_seasonal_slot_ahead_of_a_mug(self) -> None:
+        wearable = [
+            _seed(index, f"christmas shirt {index}", score=4500, origin="event", theme="christmas")
+            for index in range(1, 6)
+        ] + [_seed(6, "elf shirt", score=4500, origin="event", theme="christmas")]
+        seeds = (
+            wearable
+            + [_seed(7, "santa mug", score=5000, origin="event", theme="christmas")]
+            + [
+                _seed(
+                    100 + index, f"pet shirt {index}", score=100, origin="evergreen", theme="pets"
+                )
+                for index in range(8)
+            ]
+            + [
+                _seed(200 + index, f"hobby shirt {index}", score=100, origin="trend")
+                for index in range(6)
+            ]
+        )
+
+        chosen = select_briefable_seeds(
+            seeds,
+            limit=20,
+            seasonal_quota=6,
+            evergreen_quota=8,
+            trend_quota=6,
+            today=date(2026, 12, 2),
+        )
+
+        queries = [seed.query for seed in chosen]
+        assert "elf shirt" in queries
+        assert "santa mug" not in queries
+
+    def test_a_halloween_trend_does_not_take_the_christmas_slot(self) -> None:
+        chosen = select_briefable_seeds(
+            [
+                _seed(1, "elf shirt", score=4500, origin="event", theme="christmas"),
+                _seed(2, "halloween pajama shirt", score=5000, origin="trend"),
+            ],
+            limit=20,
+            seasonal_quota=6,
+            evergreen_quota=8,
+            trend_quota=6,
+            today=date(2026, 12, 2),
+        )
+
+        by_query = {seed.query: seed for seed in chosen}
+        assert by_query["elf shirt"].is_seasonal
+        assert not by_query["halloween pajama shirt"].is_seasonal
+
     def test_the_limit_is_respected(self) -> None:
         seeds = [
             _seed(index, f"seed {index}", score=index, origin="trend") for index in range(1, 51)
