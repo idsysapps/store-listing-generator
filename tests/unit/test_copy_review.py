@@ -153,6 +153,15 @@ class TestBuildCopyReviewPrompt:
         assert "do not keep a tagline just because it names the occasion" in system
         assert "all souls day" in system
 
+    def test_an_icon_row_keeps_the_greeting_and_the_still_row(self) -> None:
+        system = build_copy_review_prompt([_brief()])[0]["content"].lower()
+
+        assert "icon_row" in system
+        assert "short greeting" in system
+        assert "do not drop it for naming the observance" in system
+        assert "deliberate row" in system
+        assert "do not reject" in system
+
     def test_names_required_flanks_on_a_collegiate_arch(self) -> None:
         brief = replace(
             _brief(headline="SOFTBALL", kicker="WEEKEND", tagline="WARRIOR"),
@@ -382,6 +391,30 @@ class TestApplyCopyReviews:
         assert result[0].copy_mode == "no_text"
         assert result[0].kicker_text is None
         assert result[0].tagline_text is None
+
+    def test_an_icon_row_keeps_the_script_line_under_the_row(self) -> None:
+        brief = replace(
+            _brief(headline=None, kicker=None, tagline="Warm Wishes"),
+            silhouette="icon_row",
+            idea_device="collection",
+            layout_type="emblem",
+            copy_mode="caption",
+        )
+        review = CopyReview(
+            index=1,
+            design_stands_alone=False,
+            headline=CopyBlockReview("drop"),
+            kicker=CopyBlockReview("drop"),
+            tagline=CopyBlockReview("keep"),
+            overall_action="REJECT",
+            overall_reason="The row is sitting still.",
+        )
+
+        result = apply_copy_reviews([brief], [review])
+
+        assert result[0].tagline_text == "Warm Wishes"
+        assert result[0].layout_type == "emblem"
+        assert result[0].copy_mode == "caption"
 
 
 class TestReviewBatchCopy:

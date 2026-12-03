@@ -1849,6 +1849,30 @@ class TestSceneGuard:
     def test_a_negated_product_is_allowed(self) -> None:
         assert screen_scene("steam curling into a cross, no cup, no product, no words") is None
 
+    def test_a_still_row_is_the_graphic(self) -> None:
+        assert screen_scene("a row of three birds on a wire", concept="Three birds") is None
+
+    def test_cloth_that_is_not_the_subject_is_rejected(self) -> None:
+        reason = screen_scene(
+            "three birds in a row beside a pair of jeans",
+            concept="Three birds",
+        )
+
+        assert reason is not None
+        assert "jeans" in reason
+
+    def test_cloth_that_is_the_subject_is_the_graphic(self) -> None:
+        assert (
+            screen_scene("a row of three denim jackets", concept="Favourite denim jackets") is None
+        )
+
+    def test_the_blank_is_never_the_picture(self) -> None:
+        assert screen_scene("three birds printed on a shirt", concept="Three birds") is not None
+        assert (
+            screen_scene("a folded shirt on a table", concept="A joke about a favourite shirt")
+            is not None
+        )
+
     def test_a_product_scene_drops_the_brief(self) -> None:
         response = json.dumps(
             {

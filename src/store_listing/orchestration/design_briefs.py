@@ -61,6 +61,7 @@ from store_listing.orchestration.copy_modes import (
 from store_listing.orchestration.design_silhouettes import (
     assign_batch_silhouettes,
     plan_silhouette_slots,
+    reserve_observance_drawing,
     silhouette_rules,
 )
 from store_listing.orchestration.design_templates import (
@@ -557,7 +558,27 @@ def merchandise_rejection(raw: dict[str, Any]) -> str | None:
     )
 
 
-def screen_scene(scene: str | None) -> str | None:
+# Cloth in the picture is the subject only when the concept is about that cloth.
+# The blank itself (a shirt, a hoodie) is the product, so it is never the picture.
+_CLOTH_NOUNS: Final[tuple[str, ...]] = (
+    "jeans",
+    "denim",
+    "shorts",
+    "pants",
+    "trousers",
+    "dress",
+    "skirt",
+    "blouse",
+    "fabric",
+    "sleeve",
+    "collar",
+    "jacket",
+    "coat",
+    "sweater",
+)
+
+
+def screen_scene(scene: str | None, concept: str | None = None) -> str | None:
     """Why a scene looks like a product mockup, or None when it is artwork."""
     if not scene:
         return None
@@ -568,6 +589,10 @@ def screen_scene(scene: str | None) -> str | None:
     for noun in _PRODUCT_NOUNS:
         if _positive_mention(text, noun):
             return f"the scene names the product '{noun}'"
+    concept_text = concept.lower() if isinstance(concept, str) else ""
+    for noun in _CLOTH_NOUNS:
+        if _positive_mention(text, noun) and not _positive_mention(concept_text, noun):
+            return f"the scene names cloth '{noun}' that the concept is not about"
     return None
 
 
@@ -687,16 +712,7 @@ def build_brief_prompt(
         "max_briefs": MAX_BRIEFS,
         # One device per brief, so the batch covers the vocabulary instead of
         # the model writing the same still life eight times (issue #240).
-        "brief_slots": [
-            {"brief": index + 1, "idea_device": device, "silhouette": silhouette}
-            for index, (device, silhouette) in enumerate(
-                zip(
-                    plan_device_slots(MAX_BRIEFS, today.isoformat()),
-                    plan_silhouette_slots(MAX_BRIEFS, today.isoformat()),
-                    strict=True,
-                )
-            )
-        ],
+        "brief_slots": _brief_slots(today, observance=bool(context)),
         "signals_by_source": dict(by_source),
     }
 
@@ -851,7 +867,9 @@ def _brief_from(
         if scene_description is None:
             logger.warning("Skipping brief %r: the scene description is only words", concept)
             return None
-        scene_reason = screen_scene(scene_description)
+        scene_reason = screen_scene(
+            scene_description, concept if isinstance(concept, str) else None
+        )
         if scene_reason is not None:
             logger.warning("Skipping brief %r: %s", concept, scene_reason)
             if rejections is not None:
@@ -1253,11 +1271,12 @@ def generate_design_briefs(
     kept = assign_batch_templates(kept, batch_id)
     # The idea device is rotated too, so the batch is not eight still lifes
     # (issue #240).
-    kept = assign_batch_devices(kept, batch_id)
+    observance = bool(context)
+    kept = assign_batch_devices(kept, batch_id, observance=observance, planned=MAX_BRIEFS)
 
     # Lock the shirt the prompt asked for before copy review. Required flanks
     # are then protected, and an incomplete lockup is dropped here.
-    kept = assign_batch_silhouettes(kept, batch_id, planned=MAX_BRIEFS)
+    kept = assign_batch_silhouettes(kept, batch_id, planned=MAX_BRIEFS, observance=observance)
 
     # The text is the part the buyer reads, so the model edits it before the
     # images are made. It can keep, drop or rewrite a line, and it decides
@@ -1395,17 +1414,64 @@ def assign_batch_templates(briefs: Sequence[DesignBrief], batch_id: str) -> list
     ]
 
 
-def assign_batch_devices(briefs: Sequence[DesignBrief], batch_id: str) -> list[DesignBrief]:
+def _brief_slots(today: date, *, observance: bool) -> list[dict[str, Any]]:
+    """The device and silhouette each brief is written against.
+
+    An upcoming observance reserves one slot as a still row. The greeting for
+    that row is set in type afterwards. The picture does not include the blank.
+    """
+    batch_id = today.isoformat()
+    devices = plan_device_slots(MAX_BRIEFS, batch_id)
+    silhouettes = plan_silhouette_slots(MAX_BRIEFS, batch_id)
+    observance_index: int | None = None
+    if observance:
+        silhouettes, devices, observance_index = reserve_observance_drawing(silhouettes, devices)
+    slots: list[dict[str, Any]] = []
+    for index, (device, silhouette) in enumerate(zip(devices, silhouettes, strict=True)):
+        slot: dict[str, Any] = {
+            "brief": index + 1,
+            "idea_device": device,
+            "silhouette": silhouette,
+        }
+        if index == observance_index:
+            slot["observance_drawing"] = True
+        slots.append(slot)
+    return slots
+
+
+def assign_batch_devices(
+    briefs: Sequence[DesignBrief],
+    batch_id: str,
+    *,
+    observance: bool = False,
+    planned: int | None = None,
+) -> list[DesignBrief]:
     """The briefs with an idea device assigned by the batch.
 
     The model writes each brief against a device slot, and the slot is what
     the scene was written for. The slot wins here so a batch covers the
     vocabulary even when the model repeated itself (issue #240).
+
+    An observance batch keeps the collection device on the row the prompt
+    reserved, matched by ``prompt_slot`` against the same plan.
     """
-    return [
-        replace(brief, idea_device=device)
-        for brief, device in zip(briefs, plan_device_slots(len(briefs), batch_id), strict=True)
-    ]
+    if not observance:
+        return [
+            replace(brief, idea_device=device)
+            for brief, device in zip(briefs, plan_device_slots(len(briefs), batch_id), strict=True)
+        ]
+    count = planned if planned is not None else len(briefs)
+    _, devices, _ = reserve_observance_drawing(
+        plan_silhouette_slots(count, batch_id),
+        plan_device_slots(count, batch_id),
+    )
+    assigned: list[DesignBrief] = []
+    for index, brief in enumerate(briefs):
+        slot_index = brief.prompt_slot
+        if not isinstance(slot_index, int) or not 0 <= slot_index < len(devices):
+            slot_index = index if index < len(devices) else 0
+        assigned.append(replace(brief, idea_device=devices[slot_index]))
+    return assigned
 
 
 def _pricing_for_brief(
@@ -1850,7 +1916,7 @@ def rewrite_lettered_brief(
     if not scene:
         logger.warning("The lettering rewrite was only words for brief %s", brief_row.get("id"))
         return None
-    scene_reason = screen_scene(scene)
+    scene_reason = screen_scene(scene, str(brief_row.get("concept") or ""))
     if scene_reason is not None:
         logger.warning("The lettering rewrite was rejected: %s", scene_reason)
         return None
