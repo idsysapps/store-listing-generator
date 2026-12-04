@@ -331,6 +331,20 @@ def _scale_quotas(quotas: dict[str, int], limit: int) -> dict[str, int]:
     return scaled
 
 
+# A query that names one of these is a product this shop is not printing.
+# Longer phrases come first so "wall art" is the phrase it names.
+_OTHER_PRODUCT: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:wall art|posters?|prints?|canvas|ornaments?|stickers?|blankets?|pennants?"
+    r"|tumblers?|mugs?|cups?|signs?)\b",
+    re.IGNORECASE,
+)
+
+
+def _names_another_product(query: str) -> bool:
+    """Whether the query names a mug, a print, or another product that is not a shirt."""
+    return _OTHER_PRODUCT.search(query) is not None
+
+
 def _bucket_of(seed: ActiveSeed) -> str:
     if seed.is_seasonal:
         return "seasonal"
@@ -375,8 +389,18 @@ def select_briefable_seeds(
     buckets: dict[str, list[ActiveSeed]] = {"seasonal": [], "evergreen": [], "trend": []}
     for seed in live:
         buckets[_bucket_of(seed)].append(seed)
-    for bucket in buckets.values():
-        bucket.sort(key=lambda seed: (-seed.promotion_score, seed.query))
+    for name, bucket in buckets.items():
+        if name == "seasonal":
+            # A shirt fills a seasonal slot ahead of a higher-scoring mug.
+            bucket.sort(
+                key=lambda seed: (
+                    _names_another_product(seed.query),
+                    -seed.promotion_score,
+                    seed.query,
+                )
+            )
+        else:
+            bucket.sort(key=lambda seed: (-seed.promotion_score, seed.query))
 
     chosen: list[ActiveSeed] = []
     taken: set[int] = set()
