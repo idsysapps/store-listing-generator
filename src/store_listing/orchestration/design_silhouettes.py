@@ -39,6 +39,7 @@ __all__ = [
     "missing_required_lines",
     "plan_silhouette_slots",
     "rendered_visual_style",
+    "reserve_observance_drawing",
     "silhouette_for",
     "silhouette_rules",
 ]
@@ -279,7 +280,10 @@ SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
         style_preset="vintage_screenprint",
         composition=(f"a horizontal row of flat icons in two or three spot colours, {_ISOLATED}"),
         keep_out="leave the space below the row unprinted",
-        copy_shape="tagline_text is one script line of 1-3 words and the other lines are null",
+        copy_shape=(
+            "tagline_text is one script line of 1-3 words and the other lines are null. "
+            "The scene is a still horizontal row of related subjects"
+        ),
         roles=(
             RoleSpec(
                 "tagline",
@@ -531,6 +535,43 @@ def plan_silhouette_slots(count: int, batch_id: str = "") -> list[str | None]:
     return slots
 
 
+OBSERVANCE_DRAWING_RULES: Final[str] = (
+    "OBSERVANCE DRAWING - only a brief_slot marked observance_drawing:\n"
+    "- That brief is tied to one upcoming event in the input. The scene is a "
+    "still horizontal row of that event's subjects. Nothing has to be happening.\n"
+    "- Do not draw letters in the scene. Do not draw a shirt, a hoodie, or other "
+    "cloth unless that cloth is the subject of the idea.\n"
+    "- tagline_text is a short greeting of that event, one to three words. "
+    "headline_text and kicker_text are null.\n"
+    "- Every other brief follows its own silhouette. A line that only names the "
+    "occasion is still not copy on those briefs.\n"
+)
+
+
+def reserve_observance_drawing(
+    silhouettes: Sequence[str | None],
+    devices: Sequence[str],
+) -> tuple[list[str | None], list[str], int]:
+    """One slot becomes a still row for an upcoming observance.
+
+    The row is an icon_row drawn as a collection. A pictorial slot is reused
+    when the batch has one, so the batch stays type-led. Returns the slot index.
+    """
+    pictures = list(silhouettes)
+    chosen = list(devices)
+    if len(pictures) != len(chosen) or not pictures:
+        raise ValueError("observance slots must line up")
+    index = next((i for i, name in enumerate(pictures) if name == "icon_row"), None)
+    if index is None:
+        index = next(
+            (i for i, name in enumerate(pictures) if name in PICTORIAL_SILHOUETTES),
+            len(pictures) - 1,
+        )
+    pictures[index] = "icon_row"
+    chosen[index] = "collection"
+    return pictures, chosen, index
+
+
 def silhouette_rules() -> str:
     """The silhouette rules, for the prompts that write a brief."""
     lines = [
@@ -560,7 +601,7 @@ def silhouette_rules() -> str:
     ]
     for silhouette in SILHOUETTES.values():
         lines.append(f"- {silhouette.id}: {silhouette.copy_shape}.")
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines) + "\n" + OBSERVANCE_DRAWING_RULES
 
 
 def missing_required_lines(brief: Any) -> tuple[str, ...]:
@@ -691,6 +732,7 @@ def assign_batch_silhouettes(
     batch_id: str = "",
     *,
     planned: int | None = None,
+    observance: bool = False,
 ) -> list[Any]:
     """The briefs with this batch's silhouette slots applied.
 
@@ -705,6 +747,13 @@ def assign_batch_silhouettes(
 
     count = planned if planned is not None else len(briefs)
     slots = plan_silhouette_slots(count, batch_id)
+    observance_index: int | None = None
+    if observance and slots:
+        from store_listing.orchestration.idea_devices import plan_device_slots
+
+        slots, _, observance_index = reserve_observance_drawing(
+            slots, plan_device_slots(count, batch_id)
+        )
     assigned: list[Any] = []
     for index, brief in enumerate(briefs):
         slot_index = getattr(brief, "prompt_slot", None)
@@ -713,6 +762,8 @@ def assign_batch_silhouettes(
         slot = slots[slot_index] if slots else None
         if slot:
             locked = apply_silhouette(brief, slot)
+            if observance_index is not None and slot_index == observance_index:
+                locked = replace(locked, idea_device="collection")
             missing = missing_required_lines(locked)
             if missing:
                 logger.warning(

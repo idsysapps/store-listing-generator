@@ -54,6 +54,14 @@ class TestTheRules:
         assert "still life" in rules
         assert "not a still life of one object" in rules
 
+    def test_a_collection_is_a_still_row(self) -> None:
+        device = IDEA_DEVICES["collection"]
+        rules = idea_device_rules().lower()
+
+        assert "still row" in device.instruction
+        assert "still row" in rules
+        assert "nothing has to be happening" in rules
+
     def test_the_rules_carry_no_seasonal_anchor(self) -> None:
         # A seasonal example anchors every brief of the batch (issue #200).
         rules = idea_device_rules().lower()

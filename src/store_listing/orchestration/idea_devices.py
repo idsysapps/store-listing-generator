@@ -79,10 +79,10 @@ IDEA_DEVICES: Final[dict[str, IdeaDevice]] = {
     "collection": IdeaDevice(
         id="collection",
         label="Collection",
-        instruction="a set of related things arranged with a visual system",
+        instruction="a still row or set of related subjects, arranged as the whole design",
         examples=(
-            "nine houseplants in mismatched pots, each with a face",
-            "a chart of twelve invented moons, each with a tiny flag",
+            "a row of three birds on a wire, each a different colour",
+            "five teacups in a line, each with a different pattern",
         ),
     ),
     "pattern": IdeaDevice(
@@ -112,7 +112,8 @@ def idea_device_rules() -> str:
         "IDEA DEVICE - how the scene is built, not what it is about:",
         (
             "- The scene is a moment, a transformation or a world, not a still life of "
-            "one object on a plain field."
+            "one object on a plain field. A collection is the exception: it is a still "
+            "row or set of related subjects, and that row is the design."
         ),
     ]
     for device in IDEA_DEVICES.values():
@@ -120,8 +121,9 @@ def idea_device_rules() -> str:
         lines.append(f"- {device.id}: {device.instruction}. For example {examples}.")
     lines.append(
         "- Each brief uses the idea_device of its brief slot in the input. If the "
-        "device is 'pattern', the motif fills the design; otherwise the scene shows "
-        "the idea happening, not the object sitting still."
+        "device is 'pattern', the motif fills the design. If the device is "
+        "'collection', the scene is the still row and nothing has to be happening. "
+        "Otherwise the scene shows the idea happening, not the object sitting still."
     )
     return "\n".join(lines) + "\n"
 

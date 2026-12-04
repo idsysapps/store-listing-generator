@@ -65,7 +65,9 @@ DESIGN PRINCIPLES
   an attitude or a visual pun. A concept that only names a scene is a picture,
   not an idea.
 - The scene is the execution of the idea, not the idea itself. A scene that
-  lists objects, or a single object sitting still, is clip art.
+  lists objects, or a single object sitting still, is clip art. A collection
+  that is a deliberate row of related subjects is the design, not clip art:
+  do not REJECT it for sitting still.
 - The illustration shows the scene. Do not explain what the image already
   shows.
 - One idea, one joke, one identity. Extra text dilutes the design.
@@ -95,6 +97,11 @@ DESIGN PRINCIPLES
   artwork, not a tagline. BAD: "All Souls Day" on a pet memorial — the art
   already carries the memorial and the headline carries the feeling. GOOD:
   a second joke or identity the picture cannot show.
+- An icon_row is different. Its only line is the script under the row. When
+  that line is a short greeting of an observance the brief is already about,
+  KEEP it. Do not drop it for naming the observance. Do not invent an
+  observance the brief does not already have. On every other brief, a tagline
+  that only names the occasion is still dropped.
 - A rewrite is not a way to keep text for its own sake. If the design does not
   need a second line, drop it.
 - Some scenes carry the words in the picture: a blank sign, banner, headstone,
@@ -387,7 +394,9 @@ def apply_copy_reviews(
             else:
                 logger.info("Dropping brief %r: %s", brief.concept, reason)
             continue
-        if review.overall_action == REJECT:
+        if review.overall_action == REJECT and not (
+            brief.silhouette == "icon_row" and brief.idea_device == "collection"
+        ):
             logger.info(
                 "Dropping brief %r after the copy review: %s",
                 brief.concept,
@@ -399,6 +408,35 @@ def apply_copy_reviews(
         headline = _apply_required_block(
             brief.headline_text, review.headline, required="headline" in required
         )
+        script_only = brief.silhouette == "icon_row" and not brief.headline_text
+        if headline is None and script_only:
+            # The row's only line is the script under it. A missing headline is
+            # the silhouette, not a decision to drop the words.
+            tagline = _apply_required_block(
+                brief.tagline_text, review.tagline, required="tagline" in required
+            )
+            if tagline is None:
+                result.append(
+                    replace(
+                        brief,
+                        headline_text=None,
+                        kicker_text=None,
+                        tagline_text=None,
+                        copy_mode=NO_TEXT,
+                        layout_type=_ART_ONLY_LAYOUT,
+                    )
+                )
+                continue
+            updated = replace(
+                brief,
+                headline_text=None,
+                kicker_text=None,
+                tagline_text=tagline,
+            )
+            if brief.silhouette:
+                updated = replace(updated, visual_style=rendered_visual_style(updated))
+            result.append(updated)
+            continue
         if headline is None:
             # The editor decided the picture explains itself. An art-only
             # design carries no words at all, so a kicker or tagline that

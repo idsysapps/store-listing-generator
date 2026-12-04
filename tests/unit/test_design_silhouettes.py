@@ -124,6 +124,58 @@ class TestSilhouetteSlots:
         assert len(slots) == payload["max_briefs"]
         assert None not in slots
         assert sum(slot in TYPE_LED_SILHOUETTES for slot in chosen) >= 6
+        assert all("observance_drawing" not in slot for slot in payload["brief_slots"])
+
+    def test_an_upcoming_event_reserves_one_still_row(self) -> None:
+        messages = build_brief_prompt(
+            [_candidate()],
+            [{"name": "Christmas", "days_until": 10, "theme": "Christmas"}],
+            date(2026, 12, 15),
+        )
+        system = messages[0]["content"].lower()
+        payload = json.loads(messages[1]["content"])
+        marked = [slot for slot in payload["brief_slots"] if slot.get("observance_drawing")]
+        chosen = [slot["silhouette"] for slot in payload["brief_slots"]]
+
+        assert len(marked) == 1
+        assert marked[0]["silhouette"] == "icon_row"
+        assert marked[0]["idea_device"] == "collection"
+        assert "observance_drawing" in system
+        assert "still horizontal row" in system
+        assert "short greeting" in system
+        assert "unless that cloth is the subject" in system
+        assert sum(slot in TYPE_LED_SILHOUETTES for slot in chosen) >= 6
+        for word in ("christmas", "santa", "holiday"):
+            assert word not in system
+
+    def test_an_observance_slot_is_still_a_row_after_assignment(self) -> None:
+        from store_listing.orchestration.design_briefs import assign_batch_devices
+        from store_listing.orchestration.design_silhouettes import reserve_observance_drawing
+        from store_listing.orchestration.idea_devices import plan_device_slots
+
+        batch = "2026-12-15"
+        _pictures, _devices, index = reserve_observance_drawing(
+            plan_silhouette_slots(8, batch),
+            plan_device_slots(8, batch),
+        )
+        brief = _brief(
+            "A row of trees",
+            headline_text=None,
+            tagline_text="Warm Wishes",
+            stacked_kicker=None,
+            kicker_text=None,
+            prompt_slot=index,
+            scene_description="a row of three trees",
+        )
+
+        assigned = assign_batch_devices([brief], batch, observance=True, planned=8)
+        assigned = assign_batch_silhouettes(assigned, batch, planned=8, observance=True)
+
+        assert assigned[0].silhouette == "icon_row"
+        assert assigned[0].idea_device == "collection"
+        assert assigned[0].tagline_text == "Warm Wishes"
+        assert assigned[0].scene_description is not None
+        assert "trees" in assigned[0].scene_description
 
     def test_a_wordless_type_stack_is_drawn_as_the_concept(self) -> None:
         concept = "A tortoise crossing a finish line that is still being painted by a worker."
