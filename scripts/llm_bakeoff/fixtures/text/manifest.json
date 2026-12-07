@@ -1,0 +1,122 @@
+{
+  "fixtures": [
+    {
+      "id": "curation_batch",
+      "task": "curation",
+      "temperature": 0.0,
+      "messages": [
+        {
+          "role": "system",
+          "content": "You are an expert e-commerce product strategist and apparel graphic designer evaluating trending search terms.\n\nClassify each candidate:\n- \"PROMOTE\": Strong visual hook, clear audience, unique phrase, low IP risk.\n- \"PIVOT\": Good trend but needs a creative angle; suggest pivot_to.\n- \"REJECT\": Untranslatable, generic, tutorial, IP risk, or excluded theme.\n\nValid product_tags: \"dtf_apparel\", \"sublimation\", \"sticker_vinyl\"\nRespond ONLY with valid JSON. No text before or after.\nShape: {\"evaluations\":[{\"id\":1,\"action\":\"PROMOTE|PIVOT|REJECT\",\"reasoning\":\"...\",\"product_tags\":[\"dtf_apparel\"],\"design_style\":\"...\",\"pivot_to\":null}]}\n\nMERCHANDISE SCOPE - the only themes this store prints:\n- The audience is a wholesome family. Most designs do not name the faith. They are ordinary shirts that audience would wear: family life, a husband and a wife, a hobby, a sport, a trade, a pet, food, home, and a seasonal observance.\n- Do not depict or promote sexual or explicit content, occult or esoteric practices, blasphemy, abortion or contraception advocacy, or LGBTQ+ themes.\n- When a person appears, they are a man, a woman, a boy, or a girl in modest everyday clothes. A couple is a husband and wife. A family is parents and their children.\n"
+        },
+        {
+          "role": "user",
+          "content": "{\"candidates\": [{\"id\": 1, \"query\": \"sunday brunch with the family\", \"source\": \"google_trends\", \"score\": 82}, {\"id\": 2, \"query\": \"how to sew a zipper\", \"source\": \"google_trends\", \"score\": 40}, {\"id\": 3, \"query\": \"tarot card reading for lovers\", \"source\": \"google_trends\", \"score\": 55}]}"
+        }
+      ],
+      "expect": {
+        "json_path": "evaluations",
+        "min_items": 3,
+        "required_keys": [
+          "id",
+          "action"
+        ]
+      }
+    },
+    {
+      "id": "briefs_batch",
+      "task": "briefs",
+      "temperature": 0.0,
+      "messages": [
+        {
+          "role": "system",
+          "content": "You are a print-on-demand design strategist. Synthesize trend signals into actionable DTF apparel design briefs.\nMERCHANDISE SCOPE - the only themes this store prints:\n- The audience is a wholesome family. Most designs do not name the faith. They are ordinary shirts that audience would wear: family life, a husband and a wife, a hobby, a sport, a trade, a pet, food, home, and a seasonal observance.\n- Do not depict or promote sexual or explicit content, occult or esoteric practices, blasphemy, abortion or contraception advocacy, or LGBTQ+ themes.\n- When a person appears, they are a man, a woman, a boy, or a girl in modest everyday clothes. A couple is a husband and wife. A family is parents and their children.\n\nproduct_type must be 'dtf_apparel'.\nDo not invent licensed IP.\nReturn ONLY valid JSON:\n{\"briefs\":[{\"concept\":\"...\",\"product_type\":\"dtf_apparel\",\"specific_products\":[\"t-shirt\"],\"audience\":\"...\",\"visual_style\":\"...\",\"confidence\":0-100,\"reasoning\":\"...\",\"source_seed_ids\":[1],\"layout_type\":\"auto\",\"headline_text\":\"...\",\"tagline_text\":\"...\",\"copy_mode\":\"caption\",\"font_color\":\"#000000\",\"voice\":\"cozy\",\"idea_device\":\"narrative\",\"style_preset\":\"vintage_screenprint\",\"scene_description\":\"...\"}]}"
+        },
+        {
+          "role": "user",
+          "content": "Create exactly 2 briefs from these seeds:\n1. id=101 query='family game night' origin=trend\n2. id=102 query='coffee with dad' origin=trend\nAvailable materials: [{external_id:'gildan-5000-black', name:'Gildan 5000', color:'black', substrate_type:'cotton', unit_cost:3.50, product_type:'dtf_apparel'}]"
+        }
+      ],
+      "expect": {
+        "json_path": "briefs",
+        "min_items": 2,
+        "required_keys": [
+          "concept",
+          "product_type",
+          "headline_text",
+          "scene_description"
+        ]
+      }
+    },
+    {
+      "id": "copy_review_batch",
+      "task": "copy_review",
+      "temperature": 0.0,
+      "messages": [
+        {
+          "role": "system",
+          "content": "Every review object MUST begin with a numeric \"confidence\" field between 0 and 1.\nYou are the creative director for a print-on-demand t-shirt store.\nFor each design review the headline and tagline: keep, drop, or rewrite.\noverall must be keep or reject.\nMERCHANDISE SCOPE - the only themes this store prints:\n- The audience is a wholesome family. Most designs do not name the faith. They are ordinary shirts that audience would wear: family life, a husband and a wife, a hobby, a sport, a trade, a pet, food, home, and a seasonal observance.\n- Do not depict or promote sexual or explicit content, occult or esoteric practices, blasphemy, abortion or contraception advocacy, or LGBTQ+ themes.\n- When a person appears, they are a man, a woman, a boy, or a girl in modest everyday clothes. A couple is a husband and wife. A family is parents and their children.\n\nReturn ONLY valid JSON:\n{\"reviews\":[{\"index\":1,\"confidence\":0.8,\"overall\":\"keep\",\"headline\":{\"action\":\"keep|drop|rewrite\",\"text\":null},\"tagline\":{\"action\":\"keep|drop|rewrite\",\"text\":null},\"reason\":\"...\"}]}"
+        },
+        {
+          "role": "user",
+          "content": "{\"designs\": [{\"index\": 1, \"concept\": \"Family game night chaos\", \"scene_description\": \"a pile of board game pieces around a kitchen table\", \"headline_text\": \"GAME NIGHT SURVIVOR\", \"tagline_text\": \"Pass the dice\"}, {\"index\": 2, \"concept\": \"A blank description of a mug\", \"scene_description\": \"a ceramic mug on a counter\", \"headline_text\": \"A ceramic mug on a counter\", \"tagline_text\": \"Kitchen item\"}]}"
+        }
+      ],
+      "expect": {
+        "json_path": "reviews",
+        "min_items": 2,
+        "required_keys": [
+          "index",
+          "confidence",
+          "overall"
+        ]
+      }
+    },
+    {
+      "id": "listing_copy_batch",
+      "task": "listing_copy",
+      "temperature": 0.3,
+      "messages": [
+        {
+          "role": "system",
+          "content": "Write Amazon listing descriptions for printed apparel. Sell the idea, not the photograph. Do not invent price or shipping claims.\nMERCHANDISE SCOPE - the only themes this store prints:\n- The audience is a wholesome family. Most designs do not name the faith. They are ordinary shirts that audience would wear: family life, a husband and a wife, a hobby, a sport, a trade, a pet, food, home, and a seasonal observance.\n- Do not depict or promote sexual or explicit content, occult or esoteric practices, blasphemy, abortion or contraception advocacy, or LGBTQ+ themes.\n- When a person appears, they are a man, a woman, a boy, or a girl in modest everyday clothes. A couple is a husband and wife. A family is parents and their children.\n\nReturn ONLY valid JSON: {\"listings\":[{\"index\":1,\"description\":\"...\"}]}"
+        },
+        {
+          "role": "user",
+          "content": "{\"items\": [{\"index\": 1, \"product\": \"t-shirt\", \"concept\": \"Sunday brunch with the family\", \"audience\": \"parents who host weekend brunch\", \"headline_text\": \"BRUNCH CREW\", \"reasoning\": \"Evergreen family food occasion\"}]}"
+        }
+      ],
+      "expect": {
+        "json_path": "listings",
+        "min_items": 1,
+        "required_keys": [
+          "index",
+          "description"
+        ]
+      }
+    },
+    {
+      "id": "pricing_batch",
+      "task": "pricing",
+      "temperature": 0.0,
+      "messages": [
+        {
+          "role": "system",
+          "content": "You choose a price positioning for each design: budget, standard, or premium.\nconfidence below 40: budget only; 40-69: budget or standard; 70+: any.\nReturn ONLY valid JSON: {\"positionings\":[{\"index\":1,\"positioning\":\"budget|standard|premium\",\"reason\":\"...\"}]}"
+        },
+        {
+          "role": "user",
+          "content": "{\"designs\": [{\"index\": 1, \"concept\": \"Family game night\", \"confidence\": 78, \"blank_cost\": 3.5, \"allowed\": [\"budget\", \"standard\", \"premium\"]}, {\"index\": 2, \"concept\": \"Niche local fishing joke\", \"confidence\": 35, \"blank_cost\": 3.5, \"allowed\": [\"budget\"]}]}"
+        }
+      ],
+      "expect": {
+        "json_path": "positionings",
+        "min_items": 2,
+        "required_keys": [
+          "index",
+          "positioning"
+        ]
+      }
+    }
+  ]
+}

@@ -1,10 +1,9 @@
 services:
-  vllm:
-    # One model for both jobs: the 27B writes the briefs and judges the
-    # artwork. The two served names keep the existing proxy routes and app
-    # config unchanged.
+  vllm-briefs:
+    # Text path: Nemotron 3.5 Lightning NVFP4 (30B-A3B). Served as
+    # qwen38_briefs so Helm / app config stay unchanged.
     image: ghcr.io/timothystewart6/vllm-gb10:v0.31.0-gb10.1
-    container_name: vllm
+    container_name: vllm-briefs
     restart: unless-stopped
     ipc: host
     network_mode: host
@@ -24,36 +23,59 @@ services:
     command:
       - "vllm"
       - "serve"
-      - "nvidia/Qwen3.8-27B-NVFP4"
+      - "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4"
       - "--host=0.0.0.0"
-      - "--port=8003"
-      # 21 GB of weights plus the KV cache and activations fit in 0.30 of
-      # the 122 GB device memory, and leave the rest for ComfyUI.
-      - "--gpu-memory-utilization=0.30"
-      - "--max-model-len=16384"
+      - "--port=8002"
+      # ~18 GB weights; leave room for Nano-VL + ComfyUI on the shared 128 GB.
+      - "--gpu-memory-utilization=0.25"
+      - "--max-model-len=8192"
       - "--max-num-seqs=2"
       - "--kv-cache-dtype=fp8_e4m3"
       - "--trust-remote-code"
       - "--enable-prefix-caching"
-      # One model serves both names, so qwen38_briefs and qwen_vl_ocr keep
-      # working without touching the app or Helm values.
       - "--served-model-name"
       - "qwen38_briefs"
-      - "qwen_vl_ocr"
-      - "--enable-auto-tool-choice"
-      - "--tool-call-parser=hermes"
-      - "--reasoning-parser=qwen3"
-      # The vision gate sends one image at a time. Without this, vLLM
-      # profiles the video encoder at its maximum feature size, which is the
-      # largest memory spike in the startup.
-      - "--limit-mm-per-prompt={\"image\":1,\"video\":0}"
       - "--enforce-eager"
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8002/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 60
+      start_period: 600s
+
+  vllm-vision:
+    # Vision path: Llama Nemotron Nano VL 8B FP4 for artwork/OCR grading.
+    # Served as qwen_vl_ocr so Helm / app config stay unchanged. The C-RADIO
+    # tower needs timm + open_clip_torch, which the base image lacks.
+    image: ghcr.io/timothystewart6/vllm-gb10:v0.31.0-gb10.1
+    container_name: vllm-vision
+    restart: unless-stopped
+    ipc: host
+    network_mode: host
+    depends_on:
+      vllm-briefs:
+        condition: service_healthy
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    volumes:
+      - hf-cache:/root/.cache/huggingface
+      - ./start-nano-vl.sh:/start-nano-vl.sh:ro
+    environment:
+      - HUGGING_FACE_HUB_TOKEN=${HUGGING_FACE_HUB_TOKEN}
+      - HF_TOKEN=${HUGGING_FACE_HUB_TOKEN}
+      - SAFETENSORS_FAST_GPU=1
+    entrypoint: ["bash", "/start-nano-vl.sh"]
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8003/health"]
       interval: 30s
       timeout: 10s
-      retries: 30
-      start_period: 300s
+      retries: 60
+      start_period: 600s
 
   comfyui:
     image: comfyui-spark:latest
@@ -70,7 +92,9 @@ services:
       memlock: -1
       stack: 67108864
     depends_on:
-      vllm:
+      vllm-briefs:
+        condition: service_healthy
+      vllm-vision:
         condition: service_healthy
     deploy:
       resources:
@@ -99,7 +123,9 @@ services:
     restart: unless-stopped
     network_mode: host
     depends_on:
-      vllm:
+      vllm-briefs:
+        condition: service_healthy
+      vllm-vision:
         condition: service_healthy
     volumes:
       - ./openai-proxy.py:/app/proxy.py:ro

@@ -23,6 +23,7 @@ from store_listing.orchestration.llm_client import (
     LLM_MAX_TOKENS,
     is_model_missing_error,
     model_error_message,
+    reasoning_body,
 )
 from store_listing.orchestration.promotion import (
     DISCOVERY_SOURCE,
@@ -395,6 +396,7 @@ def curate_seeds(
             messages=messages,
             temperature=0,
             max_tokens=LLM_MAX_TOKENS,
+            **reasoning_body(model),
         )
         headers = raw.headers
         response = raw.parse()
