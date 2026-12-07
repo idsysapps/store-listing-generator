@@ -121,6 +121,12 @@ class TestSilhouetteSlots:
         for silhouette_id in SILHOUETTE_IDS:
             assert silhouette_id in system
         assert "one phrase" in system
+        assert "one complete thought" in system
+        assert "list of related words" in system
+        assert "Sunday supper at home is the best meal" in system
+        assert "Market Cooks Family Fresh Daily" in system
+        assert "Cats sleep here" in system
+        assert "Fur Pet Lovers" in system
         assert len(slots) == payload["max_briefs"]
         assert None not in slots
         assert sum(slot in TYPE_LED_SILHOUETTES for slot in chosen) >= 6

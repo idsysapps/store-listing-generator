@@ -139,6 +139,8 @@ class TestArtworkValidator:
         assert "flat print illustration" in text
         assert "coffee cup" in text
         assert "product photo" in text
+        assert "blank garment" in text
+        assert "drawing of a shirt" in text
 
 
 class TestParseTextVerdict:

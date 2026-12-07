@@ -16,7 +16,7 @@ import json
 import logging
 import os
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Final
 
 from store_listing.orchestration.brief_prompts import content_scope_rules
@@ -90,6 +90,16 @@ DESIGN PRINCIPLES
 - A commercial silhouette that requires both flanks is different: for
   collegiate_arch and market_label, kicker and tagline are required. KEEP or
   REWRITE them. Never DROP a required flank.
+- The lines of a commercial silhouette are one complete thought in reading
+  order, not a list of related words. When they are a list, REWRITE the lines
+  so the joined reading order is one sentence a person would say. Never DROP
+  a required flank to get there; rewrite it so it belongs to the sentence.
+  An optional subtitle or footer that does not continue the sentence is DROP.
+  A market_label is read as the arch, the script under the arch, the left
+  word, the right word, then the footer. A collegiate_arch is read as the
+  left word, the arched word, then the right word. The arched word is the
+  pivot of the clause, not a label for the picture. Each of those three
+  lines is one word.
 - A tagline is a line, not a list of words.
 - A tagline never names a brand, a franchise or a trademark.
 - Do not keep a tagline just because it names the occasion. An occasion in
@@ -176,13 +186,15 @@ class CopyReview:
     headline: CopyBlockReview
     kicker: CopyBlockReview
     tagline: CopyBlockReview
+    subtitle: CopyBlockReview = field(default_factory=lambda: CopyBlockReview(KEEP))
+    footer: CopyBlockReview = field(default_factory=lambda: CopyBlockReview(KEEP))
     overall_action: str = KEEP
     overall_reason: str = ""
     confidence: float = 0.0
 
 
 def _brief_payload(index: int, brief: DesignBrief) -> dict[str, Any]:
-    from store_listing.orchestration.design_silhouettes import silhouette_for
+    from store_listing.orchestration.design_silhouettes import reading_order, silhouette_for
 
     spec = silhouette_for(brief.silhouette)
     required = (
@@ -195,12 +207,15 @@ def _brief_payload(index: int, brief: DesignBrief) -> dict[str, Any]:
         "copy_mode": brief.copy_mode,
         "silhouette": brief.silhouette,
         "required_lines": required,
+        "reading_order": list(reading_order(brief)),
         "concept": brief.concept,
         "product_type": brief.product_type,
         "audience": brief.audience,
         "kicker": brief.kicker_text,
         "headline": brief.headline_text,
+        "subtitle": brief.subtitle_text,
         "tagline": brief.tagline_text,
+        "footer": brief.footer_text,
         "scene": brief.scene_description,
     }
 
@@ -249,6 +264,14 @@ def _block_review(value: Any, allowed: frozenset[str]) -> CopyBlockReview | None
     return CopyBlockReview(action=action, rewrite=rewrite, reason=reason)
 
 
+def _optional_block(value: Any, allowed: frozenset[str]) -> CopyBlockReview:
+    """A missing block stays as it is. A broken block does too."""
+    if not isinstance(value, dict):
+        return CopyBlockReview(KEEP)
+    parsed = _block_review(value, allowed)
+    return parsed if parsed is not None else CopyBlockReview(KEEP)
+
+
 def _review_from(value: Any) -> CopyReview | None:
     if not isinstance(value, dict):
         return None
@@ -285,6 +308,8 @@ def _review_from(value: Any) -> CopyReview | None:
         headline=headline,
         kicker=kicker,
         tagline=tagline,
+        subtitle=_optional_block(value.get("subtitle"), _BLOCK_ACTIONS),
+        footer=_optional_block(value.get("footer"), _BLOCK_ACTIONS),
         overall_action=overall_action,
         overall_reason=overall_reason,
         confidence=confidence,
@@ -332,6 +357,8 @@ def _scope_reason(
     headline: str | None,
     kicker: str | None,
     tagline: str | None,
+    subtitle: str | None = None,
+    footer: str | None = None,
 ) -> str | None:
     """Why the brief, after the editor's rewrite, is outside the library."""
     return content_rejection(
@@ -340,7 +367,9 @@ def _scope_reason(
         ("audience", brief.audience),
         ("headline", headline),
         ("kicker", kicker),
+        ("subtitle", subtitle),
         ("tagline", tagline),
+        ("footer", footer),
     )
 
 
@@ -422,6 +451,8 @@ def apply_copy_reviews(
                         headline_text=None,
                         kicker_text=None,
                         tagline_text=None,
+                        subtitle_text=None,
+                        footer_text=None,
                         copy_mode=NO_TEXT,
                         layout_type=_ART_ONLY_LAYOUT,
                     )
@@ -459,6 +490,8 @@ def apply_copy_reviews(
                     headline_text=None,
                     kicker_text=None,
                     tagline_text=None,
+                    subtitle_text=None,
+                    footer_text=None,
                     copy_mode=NO_TEXT,
                     layout_type=_ART_ONLY_LAYOUT,
                 )
@@ -471,7 +504,20 @@ def apply_copy_reviews(
         tagline = _apply_required_block(
             brief.tagline_text, review.tagline, required="tagline" in required
         )
-        reason = _scope_reason(brief, headline=headline, kicker=kicker, tagline=tagline)
+        subtitle = _apply_required_block(
+            brief.subtitle_text, review.subtitle, required="subtitle" in required
+        )
+        footer = _apply_required_block(
+            brief.footer_text, review.footer, required="footer" in required
+        )
+        reason = _scope_reason(
+            brief,
+            headline=headline,
+            kicker=kicker,
+            tagline=tagline,
+            subtitle=subtitle,
+            footer=footer,
+        )
         if reason is not None:
             logger.info("Dropping brief %r: %s", brief.concept, reason)
             continue
@@ -480,6 +526,8 @@ def apply_copy_reviews(
             headline_text=headline,
             kicker_text=kicker,
             tagline_text=tagline,
+            subtitle_text=subtitle,
+            footer_text=footer,
         )
         if missing_required_lines(updated):
             logger.info(

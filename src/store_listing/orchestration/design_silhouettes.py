@@ -38,6 +38,7 @@ __all__ = [
     "drawn_roles",
     "missing_required_lines",
     "plan_silhouette_slots",
+    "reading_order",
     "rendered_visual_style",
     "reserve_observance_drawing",
     "silhouette_for",
@@ -87,6 +88,8 @@ class DesignSilhouette:
     textures: tuple[str, ...] = ()
     # How the model should shape the copy for this slot.
     copy_shape: str = ""
+    # Role fields in the order a person reads the shirt. Empty uses role order.
+    reading: tuple[str, ...] = ()
 
 
 _ISOLATED = "isolated shapes, no letters, no backdrop"
@@ -236,8 +239,12 @@ SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
         copy_shape=(
             "headline_text is one arched word, kicker_text and tagline_text are one "
             "short word each and sit on either side of the mark. All three lines are "
-            "required and never null: the two flanks are one phrase with the arched word"
+            "required and never null. Read the left word, the arched word, then the "
+            "right word: those three words are one clause a person would say. The "
+            "arched word is the pivot of the clause, not a label for the picture. "
+            "GOOD: 'Cats' / 'sleep' / 'here'. BAD: 'Fur' / 'Pet' / 'Lovers'."
         ),
+        reading=("kicker", "headline", "tagline"),
         roles=(
             RoleSpec(
                 "headline",
@@ -310,7 +317,10 @@ SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
             "script line under the arch, kicker_text and tagline_text are one short "
             "word each beside the still-life, footer_text is a short script line "
             "under the still-life. The arched word and both flank words are required "
-            "and never null"
+            "and never null. Read the arch, the script under the arch, the left word, "
+            "the right word, then the footer: those words are one sentence. "
+            "GOOD: 'Sunday' / 'supper' / 'at' / 'home' / 'is the best meal'. "
+            "BAD: 'Market' / 'Cooks' / 'Family' / 'Fresh' / 'Daily'"
         ),
         roles=(
             RoleSpec(
@@ -587,10 +597,16 @@ def silhouette_rules() -> str:
             "is never null. An optional line may stay null."
         ),
         (
-            "- The lines of one silhouette are one phrase, read from the top line "
-            "to the bottom line. A middle word belongs to that phrase. Both flanks "
-            "of a collegiate_arch or market_label are one phrase and both are "
-            "required."
+            "- The lines of one silhouette are one complete thought, read in the order "
+            "they sit on the shirt. A list of related words is not a thought. "
+            "A market_label reads as the arch, the script under the arch, the left "
+            "word, the right word, then the footer, and that is one sentence: "
+            "'Sunday supper at home is the best meal', not 'Market Cooks Family "
+            "Fresh Daily'. A collegiate_arch is read as the left word, the arched "
+            "word, then the right word, and that is one clause: 'Cats sleep here', "
+            "not 'Fur Pet Lovers'. The arched word is the pivot of the clause, not "
+            "a label for the picture. Both flanks of a collegiate_arch or "
+            "market_label are one phrase inside that thought and both are required."
         ),
         (
             "- The concept, the scene, and visual_style follow that silhouette. "
@@ -624,11 +640,21 @@ def rendered_visual_style(brief: Any) -> str:
     A type shirt sends lettering and no picture. The style note names those
     lines. A pictorial shirt names the scene that is sent to the image model.
     """
-    lines: list[str] = []
-    for field in ("kicker_text", "headline_text", "subtitle_text", "tagline_text", "footer_text"):
-        value = getattr(brief, field, None)
-        if isinstance(value, str) and value.strip():
-            lines.append(" ".join(value.split()))
+    ordered = reading_order(brief)
+    if ordered:
+        lines = list(ordered)
+    else:
+        lines = []
+        for field in (
+            "kicker_text",
+            "headline_text",
+            "subtitle_text",
+            "tagline_text",
+            "footer_text",
+        ):
+            value = getattr(brief, field, None)
+            if isinstance(value, str) and value.strip():
+                lines.append(" ".join(value.split()))
     scene = getattr(brief, "scene_description", None)
     picture = " ".join(scene.split()).rstrip(".") if isinstance(scene, str) else ""
     if getattr(brief, "layout_type", None) == "text_only" or not picture:
@@ -638,6 +664,20 @@ def rendered_visual_style(brief: Any) -> str:
     if lines:
         return f"{picture}. The words read: {' / '.join(lines)}."
     return f"{picture}."
+
+
+def reading_order(brief: Any) -> tuple[str, ...]:
+    """The lines in the order a person reads them on the shirt."""
+    spec = silhouette_for(getattr(brief, "silhouette", None))
+    if spec is None:
+        return ()
+    fields = spec.reading or tuple(role.field for role in spec.roles if not role.graphic)
+    lines: list[str] = []
+    for field_name in fields:
+        text = _line(brief, field_name)
+        if text:
+            lines.append(text)
+    return tuple(lines)
 
 
 def _line(brief: Any, field: str) -> str | None:
