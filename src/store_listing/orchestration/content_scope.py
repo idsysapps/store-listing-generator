@@ -177,6 +177,15 @@ _THEMES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
     (
         "sexual or explicit content",
         (
+            "testicles",
+            "testicle",
+            "genitals",
+            "genital",
+            "nipples",
+            "nipple",
+            "vagina",
+            "penis",
+            "crotch",
             "intercourse",
             "pornography",
             "only fans",

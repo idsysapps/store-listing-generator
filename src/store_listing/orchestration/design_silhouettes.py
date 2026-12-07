@@ -108,6 +108,8 @@ PICTORIAL_SILHOUETTES: Final[tuple[str, ...]] = (
     "icon_row",
     "market_label",
     "retro_badge",
+    "pun_frame",
+    "icon_wreath",
 )
 
 SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
@@ -356,6 +358,78 @@ SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
                 required=True,
             ),
             RoleSpec("footer", "pacifico", False, 2, "script_below", tracking=0.0, max_words=4),
+        ),
+    ),
+    "pun_frame": DesignSilhouette(
+        id="pun_frame",
+        label="Pun frame",
+        copy_mode=CAPTION,
+        layout_type="emblem",
+        style_preset="distressed_band_tee",
+        composition=(f"two flat icons side by side in two or three spot colours, {_ISOLATED}"),
+        keep_out="leave the space above the icons and the space below the icons unprinted",
+        copy_shape=(
+            "headline_text is an arched setup of 2-4 words and tagline_text is a "
+            "block punchline of 1-3 words. Both are required and never null. Read "
+            "the arch, then the picture, then the punchline: that is one sentence, "
+            "and the picture is the noun the sentence is about. The picture is an "
+            "ordinary object, never a body. A cheeky double entendre is welcome. "
+            "GOOD: 'Quit hogging' / a bowl of mixed nuts / 'the nuts'. BAD: a list "
+            "of theme words, or a drawing of a body"
+        ),
+        roles=(
+            RoleSpec(
+                "headline",
+                "bebas",
+                True,
+                1,
+                "arc_top",
+                arc="up",
+                tracking=0.06,
+                max_words=4,
+                required=True,
+            ),
+            RoleSpec(
+                "tagline",
+                "anton",
+                True,
+                0,
+                "script_below",
+                tracking=0.04,
+                max_words=3,
+                required=True,
+            ),
+        ),
+    ),
+    "icon_wreath": DesignSilhouette(
+        id="icon_wreath",
+        label="Icon wreath",
+        copy_mode=CAPTION,
+        layout_type="emblem",
+        style_preset="vintage_screenprint",
+        composition=(
+            "a ring of small flat icons in two or three spot colours, the centre "
+            f"of the ring left empty, {_ISOLATED}"
+        ),
+        keep_out="leave the centre of the ring unprinted",
+        copy_shape=(
+            "tagline_text is one script sentence of 3-8 words in the open centre "
+            "and the other lines are null. The scene is a ring of the ordinary "
+            "objects that sentence names, with the centre left empty. "
+            "GOOD: 'the little things I love'"
+        ),
+        roles=(
+            RoleSpec(
+                "tagline",
+                "pacifico",
+                False,
+                0,
+                "script_centre",
+                tracking=0.0,
+                max_words=8,
+                max_font_size=64,
+                required=True,
+            ),
         ),
     ),
     "line_scene": DesignSilhouette(

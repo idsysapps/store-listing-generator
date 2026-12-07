@@ -336,6 +336,13 @@ def build_flux_prompt(brief: DesignBrief) -> str:
             "no collar, no sleeves, no mockup, no product photo."
         )
     parts.append(f"{DESIGN_ONLY}: {scene}.")
+    if silhouette is not None and silhouette.id == "pun_frame":
+        parts.append(
+            "The picture is the ordinary object the words name. "
+            "Draw that object. Do not draw a body or a garment."
+        )
+    if silhouette is not None and silhouette.id == "icon_wreath":
+        parts.append("Draw the objects in a ring and leave the centre empty.")
     if silhouette is not None and scene_is_layout_only(scene):
         subject = subject_without_garment(brief.concept)
         if subject:

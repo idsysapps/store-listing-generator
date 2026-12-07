@@ -100,6 +100,14 @@ DESIGN PRINCIPLES
   left word, the arched word, then the right word. The arched word is the
   pivot of the clause, not a label for the picture. Each of those three
   lines is one word.
+- A pun_frame is the arch, the picture, then the punchline, and those three
+  are one sentence. The picture is the noun, and it stays an ordinary object.
+  Both lines are required. A cheeky double entendre is KEEP. Never DROP either
+  line, and never rewrite it into a polite caption that no longer needs the
+  picture.
+- An icon_wreath has one script sentence in the open centre. The ring is the
+  things that sentence names. KEEP the sentence. Do not turn it into a list
+  of labels, and do not drop it because the picture already shows the objects.
 - A tagline is a line, not a list of words.
 - A tagline never names a brand, a franchise or a trademark.
 - Do not keep a tagline just because it names the occasion. An occasion in
@@ -437,7 +445,7 @@ def apply_copy_reviews(
         headline = _apply_required_block(
             brief.headline_text, review.headline, required="headline" in required
         )
-        script_only = brief.silhouette == "icon_row" and not brief.headline_text
+        script_only = brief.silhouette in {"icon_row", "icon_wreath"} and not brief.headline_text
         if headline is None and script_only:
             # The row's only line is the script under it. A missing headline is
             # the silhouette, not a decision to drop the words.
