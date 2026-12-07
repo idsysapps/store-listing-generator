@@ -480,6 +480,52 @@ class TestApplyCopyReviews:
         assert result[0].layout_type == "emblem"
         assert result[0].copy_mode == "caption"
 
+    def test_a_pun_frame_keeps_both_lines_of_the_joke(self) -> None:
+        system = build_copy_review_prompt([_brief()])[0]["content"].lower()
+        brief = replace(
+            _brief(headline="Quit hogging", kicker=None, tagline="the nuts"),
+            silhouette="pun_frame",
+            layout_type="emblem",
+            copy_mode="caption",
+        )
+        review = CopyReview(
+            index=1,
+            design_stands_alone=False,
+            headline=CopyBlockReview("drop"),
+            kicker=CopyBlockReview("drop"),
+            tagline=CopyBlockReview("drop"),
+        )
+
+        result = apply_copy_reviews([brief], [review])
+
+        assert "pun_frame" in system
+        assert "double entendre" in system
+        assert "ordinary object" in system
+        assert result[0].headline_text == "Quit hogging"
+        assert result[0].tagline_text == "the nuts"
+        assert result[0].copy_mode == "caption"
+
+    def test_an_icon_wreath_keeps_the_sentence_in_the_centre(self) -> None:
+        brief = replace(
+            _brief(headline=None, kicker=None, tagline="the little things I love"),
+            silhouette="icon_wreath",
+            layout_type="emblem",
+            copy_mode="caption",
+        )
+        review = CopyReview(
+            index=1,
+            design_stands_alone=True,
+            headline=CopyBlockReview("drop"),
+            kicker=CopyBlockReview("drop"),
+            tagline=CopyBlockReview("drop"),
+        )
+
+        result = apply_copy_reviews([brief], [review])
+
+        assert result[0].tagline_text == "the little things I love"
+        assert result[0].headline_text is None
+        assert result[0].copy_mode == "caption"
+
 
 class TestReviewBatchCopy:
     def _llm(self, *contents: str) -> MagicMock:

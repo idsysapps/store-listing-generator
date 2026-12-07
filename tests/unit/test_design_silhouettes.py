@@ -42,6 +42,8 @@ _PICTURES = (
     "collegiate_arch",
     "icon_row",
     "market_label",
+    "pun_frame",
+    "icon_wreath",
     "line_scene",
     "script_scene",
 )
@@ -127,6 +129,9 @@ class TestSilhouetteSlots:
         assert "Market Cooks Family Fresh Daily" in system
         assert "Cats sleep here" in system
         assert "Fur Pet Lovers" in system
+        assert "double entendre" in system.lower()
+        assert "quit hogging" in system.lower()
+        assert "the little things i love" in system.lower()
         assert len(slots) == payload["max_briefs"]
         assert None not in slots
         assert sum(slot in TYPE_LED_SILHOUETTES for slot in chosen) >= 6
@@ -358,6 +363,48 @@ class TestPicturePrompts:
             assert "no person" in prompt
             assert "solid pure magenta" in prompt
             assert "on the garment" not in prompt
+
+    def test_a_pun_frame_draws_the_object_the_joke_names(self) -> None:
+        brief = apply_silhouette(
+            _brief(
+                "The nut bowl",
+                headline_text="Quit hogging",
+                tagline_text="the nuts",
+                scene_description="a bowl of mixed nuts",
+            ),
+            "pun_frame",
+        )
+        prompt = build_flux_prompt(brief).lower()
+
+        assert "pun_frame" in PICTORIAL_SILHOUETTES
+        assert brief.headline_text == "Quit hogging"
+        assert brief.tagline_text == "the nuts"
+        assert brief.kicker_text is None
+        assert "unprinted" in (brief.scene_description or "")
+        assert "ordinary object" in prompt
+        assert "do not draw a body" in prompt
+        assert "a shirt" not in prompt
+
+    def test_an_icon_wreath_leaves_the_centre_open(self) -> None:
+        brief = apply_silhouette(
+            _brief(
+                "Favorite snacks",
+                headline_text=None,
+                tagline_text="the little things I love",
+                kicker_text=None,
+                scene_description="a ring of snacks",
+            ),
+            "icon_wreath",
+        )
+        prompt = build_flux_prompt(brief).lower()
+
+        assert "icon_wreath" in PICTORIAL_SILHOUETTES
+        assert brief.headline_text is None
+        assert brief.tagline_text == "the little things I love"
+        assert "centre" in (brief.scene_description or "").lower()
+        assert "ring" in prompt
+        assert "centre empty" in prompt
+        assert "flat icon" in prompt
 
     def test_a_sellable_picture_is_one_flat_icon(self) -> None:
         for silhouette_id in (*PICTORIAL_SILHOUETTES, "band_crest", "collegiate_arch"):

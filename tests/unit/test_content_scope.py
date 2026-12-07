@@ -7,6 +7,7 @@ phrase, so a word that merely contains one is kept.
 
 import pytest
 
+from store_listing.orchestration.brief_prompts import content_scope_rules
 from store_listing.orchestration.content_scope import content_rejection, excluded_theme
 from store_listing.orchestration.context_seeds import EVERGREEN_SEED_RULES, SEASONAL_SEED_RULES
 
@@ -54,6 +55,21 @@ class TestExcludedTheme:
 
     def test_sexual_content_is_excluded(self) -> None:
         assert excluded_theme("a sexy halloween costume") == "sexual or explicit content"
+
+    def test_a_cheeky_pun_on_an_ordinary_object_is_in_the_library(self) -> None:
+        assert excluded_theme("quit hogging the nuts") is None
+        assert excluded_theme("stop staring at my balls") is None
+
+    def test_a_drawing_of_anatomy_is_excluded(self) -> None:
+        assert excluded_theme("a pair of testicles") == "sexual or explicit content"
+        assert excluded_theme("a nude figure") == "sexual or explicit content"
+
+    def test_the_scope_allows_wordplay_and_keeps_the_picture_an_object(self) -> None:
+        rules = content_scope_rules().lower()
+
+        assert "double entendre" in rules
+        assert "ordinary object" in rules
+        assert "nudity" in rules
 
     def test_advocacy_is_excluded(self) -> None:
         assert excluded_theme("a pro choice rally shirt") == "abortion or contraception advocacy"

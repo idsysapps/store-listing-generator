@@ -121,6 +121,7 @@ ROLE_BOXES: dict[str, tuple[float, float, float, float]] = {
     "flank_left": (0.06, 0.42, 0.26, 0.16),
     "flank_right": (0.68, 0.42, 0.26, 0.16),
     "script_below": (0.12, 0.72, 0.76, 0.16),
+    "script_centre": (0.18, 0.36, 0.64, 0.28),
     "crest_banner": (0.12, 0.62, 0.76, 0.12),
     "crest_tiny": (0.22, 0.78, 0.56, 0.10),
     "script_above": (0.08, 0.04, 0.84, 0.20),
