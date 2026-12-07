@@ -174,6 +174,70 @@ class TestBuildCopyReviewPrompt:
         assert set(user["briefs"][0]["required_lines"]) == {"headline", "kicker", "tagline"}
         system = build_copy_review_prompt([brief])[0]["content"].lower()
         assert "never drop a required flank" in system
+        assert "one complete thought" in system
+        assert "list of related words" in system
+
+    def test_a_market_label_is_sent_in_reading_order(self) -> None:
+        brief = replace(
+            _brief(
+                headline="MARKET",
+                kicker="FAMILY",
+                tagline="FRESH",
+            ),
+            silhouette="market_label",
+            subtitle_text="COOKS",
+            footer_text="DAILY",
+            layout_type="emblem",
+        )
+        user = json.loads(build_copy_review_prompt([brief])[1]["content"])
+
+        assert user["briefs"][0]["reading_order"] == [
+            "MARKET",
+            "COOKS",
+            "FAMILY",
+            "FRESH",
+            "DAILY",
+        ]
+
+    def test_a_collegiate_arch_is_read_left_then_arch_then_right(self) -> None:
+        brief = replace(
+            _brief(headline="Pet", kicker="Fur Family", tagline="Lovers"),
+            silhouette="collegiate_arch",
+            layout_type="emblem",
+        )
+        user = json.loads(build_copy_review_prompt([brief])[1]["content"])
+        system = build_copy_review_prompt([brief])[0]["content"].lower()
+
+        assert user["briefs"][0]["reading_order"] == ["Fur Family", "Pet", "Lovers"]
+        assert "pivot of the clause" in system
+        assert "not a label for the picture" in system
+
+    def test_a_rewritten_market_label_keeps_one_sentence(self) -> None:
+        brief = replace(
+            _brief(headline="MARKET", kicker="FAMILY", tagline="FRESH"),
+            silhouette="market_label",
+            subtitle_text="COOKS",
+            footer_text="DAILY",
+            layout_type="emblem",
+            copy_mode="caption",
+        )
+        review = CopyReview(
+            index=1,
+            design_stands_alone=False,
+            headline=CopyBlockReview("rewrite", rewrite="Sunday"),
+            kicker=CopyBlockReview("rewrite", rewrite="at"),
+            tagline=CopyBlockReview("rewrite", rewrite="home"),
+            subtitle=CopyBlockReview("rewrite", rewrite="supper"),
+            footer=CopyBlockReview("rewrite", rewrite="is the best meal"),
+        )
+
+        result = apply_copy_reviews([brief], [review])
+
+        assert result[0].headline_text == "Sunday"
+        assert result[0].subtitle_text == "supper"
+        assert result[0].kicker_text == "at"
+        assert result[0].tagline_text == "home"
+        assert result[0].footer_text == "is the best meal"
 
 
 class TestParseCopyReviewResponse:

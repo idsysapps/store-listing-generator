@@ -638,6 +638,8 @@ class TestPersonalImageModel:
         assert "flat icon" in prompt
         assert "spot colours" in prompt
         assert "character" not in prompt
+        assert "skeleton doing yoga poses" in prompt
+        assert "do not draw a shirt" in prompt
 
     def test_a_failed_qwen_render_does_not_fall_back_to_schnell(self) -> None:
         client = _client()

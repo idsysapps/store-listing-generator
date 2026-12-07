@@ -1727,7 +1727,7 @@ class TestArtworkGate:
         assert status["status"] == "needs_attention"
         assert "tagline" in status["error"]
 
-    def test_a_flat_icon_is_not_judged_as_a_product_photo(self) -> None:
+    def test_a_drawn_garment_on_a_lockup_is_not_uploaded(self) -> None:
         image = Image.new("RGB", (64, 64), (255, 0, 255))
         ImageDraw.Draw(image).rectangle((28, 28, 36, 36), fill=(20, 20, 80))
         raw = BytesIO()
@@ -1750,7 +1750,7 @@ class TestArtworkGate:
         comfyui.generate_qwen_image.return_value = ComfyUIResult(
             image_bytes=raw.getvalue(), prompt_id="q"
         )
-        validator = _artwork_validator("product")
+        validator = _artwork_validator("product", "product")
 
         result = generate_images_for_briefs(
             db_client=db,
@@ -1761,10 +1761,12 @@ class TestArtworkGate:
             text_validator=_validator(True),
         )
 
-        assert result["images_generated"] == 1
-        assert result["errors"] == 0
-        validator.validate.assert_not_called()
-        db.update_brief_image_status.assert_not_called()
+        assert result["images_generated"] == 0
+        assert result["errors"] == 1
+        validator.validate.assert_called()
+        status = db.update_brief_image_status.call_args.kwargs
+        assert status["status"] == "needs_attention"
+        assert "product" in (status["error"] or "").lower()
 
     def test_the_artwork_gate_is_not_run_for_a_typography_only_design(self) -> None:
         db = _mock_db_client(

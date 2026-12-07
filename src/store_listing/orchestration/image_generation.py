@@ -82,6 +82,29 @@ BACKGROUND_INSTRUCTIONS: dict[str, str] = {
 }
 
 # Every product is printed as artwork, never as a photo of a printed product.
+# A lockup whose scene is only the layout instruction has no subject. The
+# image model then draws the blank the words sit around.
+_LAYOUT_ONLY_SCENES: tuple[str, ...] = (
+    "one flat icon",
+    "a horizontal row of flat icons",
+    "one or two flat shapes",
+)
+_GARMENT_WORDS: frozenset[str] = frozenset(
+    {"t-shirt", "tee", "shirt", "hoodie", "sweatshirt", "tank"}
+)
+
+
+def scene_is_layout_only(scene: str) -> bool:
+    """Whether the scene names a layout and not a subject."""
+    return scene.lower().strip().startswith(_LAYOUT_ONLY_SCENES)
+
+
+def subject_without_garment(concept: str) -> str:
+    """The concept with the blank taken out, so the picture is not a shirt."""
+    kept = [word for word in concept.split() if word.strip(".,").lower() not in _GARMENT_WORDS]
+    return " ".join(kept)
+
+
 NO_MOCKUP = (
     "no product mockup, no garment, no bag, no tote bag, no pouch, no shirt, no hoodie, "
     "no mug, no tumbler, no phone case, no pillow, no blanket, no sticker sheet, "
@@ -313,6 +336,13 @@ def build_flux_prompt(brief: DesignBrief) -> str:
             "no collar, no sleeves, no mockup, no product photo."
         )
     parts.append(f"{DESIGN_ONLY}: {scene}.")
+    if silhouette is not None and scene_is_layout_only(scene):
+        subject = subject_without_garment(brief.concept)
+        if subject:
+            parts.append(
+                f"The subject is {subject}. Draw that subject. "
+                "Do not draw a shirt, a hoodie, or any garment."
+            )
     if silhouette is None:
         # A flat graphic is told not to draw a person. A scene may include one,
         # and then the person has to be specific.
