@@ -252,6 +252,13 @@ class TestTheThinkingOfAModel:
             "extra_body": {"chat_template_kwargs": {"enable_thinking": False}}
         }
 
+    def test_a_nemotron_model_is_asked_not_to_think(self) -> None:
+        # Lightning dumps chain-of-thought into the completion unless thinking
+        # is turned off; that burned the JSON budget in the bake-off.
+        assert reasoning_body("nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4") == {
+            "extra_body": {"chat_template_kwargs": {"enable_thinking": False}}
+        }
+
     def test_a_model_that_does_not_think_is_left_alone(self) -> None:
         assert reasoning_body("llama-3.3-70b-versatile") == {}
 
