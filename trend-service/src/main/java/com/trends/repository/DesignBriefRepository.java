@@ -290,6 +290,12 @@ public class DesignBriefRepository implements PanacheRepository<DesignBrief> {
             conditions.add("(db.reviewStatus IS NULL OR db.reviewStatus <> 'rejected')");
         } else if (reviewStatus == DesignReviewFilter.REJECTED) {
             conditions.add("db.reviewStatus = 'rejected'");
+        } else if (reviewStatus == DesignReviewFilter.REJECTED_UNREVIEWED) {
+            conditions.add("db.reviewStatus = 'rejected'");
+            conditions.add("db.rejectionFeedbackReviewedAt IS NULL");
+        } else if (reviewStatus == DesignReviewFilter.REJECTED_REVIEWED) {
+            conditions.add("db.reviewStatus = 'rejected'");
+            conditions.add("db.rejectionFeedbackReviewedAt IS NOT NULL");
         }
     }
 

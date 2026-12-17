@@ -859,6 +859,19 @@ class DesignBriefResolverTest {
     }
 
     @Test
+    void testRejectDesign_ClearsFeedbackReviewedTimestamp() throws GraphQLException {
+        DesignBrief brief = makeBrief(1, "Skeleton Yoga", "dtf_apparel");
+        brief.rejectionFeedbackReviewedAt = OffsetDateTime.parse("2026-01-01T00:00:00Z");
+        when(designBriefRepository.findById(1L)).thenReturn(brief);
+
+        DesignBriefSummary result = designBriefResolver.rejectDesign(1, "new reason");
+
+        assertNull(brief.rejectionFeedbackReviewedAt);
+        assertNull(result.getRejectionFeedbackReviewedAt());
+        assertNotNull(result.getRejectedAt());
+    }
+
+    @Test
     void testRejectDesign_UnknownBriefReturnsNull() throws GraphQLException {
         when(designBriefRepository.findById(9L)).thenReturn(null);
 
@@ -872,6 +885,49 @@ class DesignBriefResolverTest {
 
         GraphQLException ex = assertThrows(GraphQLException.class,
                 () -> designBriefResolver.rejectDesign(1, "the lettering is wrong"));
+        assertEquals("Authentication required", ex.getMessage());
+    }
+
+    @Test
+    void testMarkRejectionFeedbackReviewed_SetsTimestamp() throws GraphQLException {
+        DesignBrief brief = makeBrief(1, "Dropped Shirt", "dtf_apparel");
+        brief.reviewStatus = "rejected";
+        brief.rejectionReason = "the lettering is wrong";
+        brief.rejectedAt = OffsetDateTime.parse("2026-03-01T12:00:00Z");
+        when(designBriefRepository.findById(1L)).thenReturn(brief);
+
+        DesignBriefSummary result = designBriefResolver.markRejectionFeedbackReviewed(1);
+
+        assertNotNull(brief.rejectionFeedbackReviewedAt);
+        assertNotNull(result.getRejectionFeedbackReviewedAt());
+        assertEquals(brief.rejectedAt, result.getRejectedAt());
+        assertEquals("rejected", result.getReviewStatus());
+        verify(designBriefRepository).persist(brief);
+    }
+
+    @Test
+    void testMarkRejectionFeedbackReviewed_UnknownBriefReturnsNull() throws GraphQLException {
+        when(designBriefRepository.findById(9L)).thenReturn(null);
+
+        assertNull(designBriefResolver.markRejectionFeedbackReviewed(9));
+        verify(designBriefRepository, never()).persist(any(DesignBrief.class));
+    }
+
+    @Test
+    void testMarkRejectionFeedbackReviewed_NonRejectedReturnsNull() throws GraphQLException {
+        DesignBrief brief = makeBrief(1, "Kept Shirt", "dtf_apparel");
+        when(designBriefRepository.findById(1L)).thenReturn(brief);
+
+        assertNull(designBriefResolver.markRejectionFeedbackReviewed(1));
+        verify(designBriefRepository, never()).persist(any(DesignBrief.class));
+    }
+
+    @Test
+    void testMarkRejectionFeedbackReviewed_ThrowsAuthenticationRequired_WhenAnonymous() {
+        when(securityIdentity.isAnonymous()).thenReturn(true);
+
+        GraphQLException ex = assertThrows(GraphQLException.class,
+                () -> designBriefResolver.markRejectionFeedbackReviewed(1));
         assertEquals("Authentication required", ex.getMessage());
     }
 
@@ -936,5 +992,64 @@ class DesignBriefResolverTest {
         verify(designBriefRepository, never()).findWithFilters(
                 any(), any(), any(), any(), any(), any(), any(), any(), any(),
                 anyInt(), anyInt(), any(), any(), any());
+    }
+
+    @Test
+    void testGetDesignBriefs_RejectedUnreviewedFilterIsForwarded() throws GraphQLException {
+        DesignBrief brief = makeBrief(3, "Untriaged Shirt", "dtf_apparel");
+        brief.reviewStatus = "rejected";
+        brief.rejectionReason = "wrong silhouette";
+        brief.rejectedAt = OffsetDateTime.parse("2026-03-02T12:00:00Z");
+        when(designBriefRepository.findWithFilters(
+                null, null, null, null, null, null, null, null, null,
+                10, 0, DesignBriefOrderBy.CREATED_AT_DESC, null,
+                DesignReviewFilter.REJECTED_UNREVIEWED))
+                .thenReturn(List.of(brief));
+        when(designBriefRepository.countWithFilters(
+                null, null, null, null, null, null, null, null, null,
+                DesignReviewFilter.REJECTED_UNREVIEWED))
+                .thenReturn(1L);
+
+        DesignBriefConnection result = designBriefResolver.getDesignBriefs(
+                null, null, null, null, null, null, null, null, null, null,
+                DesignReviewFilter.REJECTED_UNREVIEWED, 10, 0, DesignBriefOrderBy.CREATED_AT_DESC);
+
+        assertEquals(1, result.getItems().size());
+        assertNull(result.getItems().get(0).getRejectionFeedbackReviewedAt());
+        assertEquals(brief.rejectedAt, result.getItems().get(0).getRejectedAt());
+        verify(designBriefRepository).findWithFilters(
+                null, null, null, null, null, null, null, null, null,
+                10, 0, DesignBriefOrderBy.CREATED_AT_DESC, null,
+                DesignReviewFilter.REJECTED_UNREVIEWED);
+    }
+
+    @Test
+    void testGetDesignBriefs_RejectedReviewedFilterIsForwarded() throws GraphQLException {
+        DesignBrief brief = makeBrief(4, "Triaged Shirt", "dtf_apparel");
+        brief.reviewStatus = "rejected";
+        brief.rejectionReason = "filed as issue";
+        brief.rejectedAt = OffsetDateTime.parse("2026-03-02T12:00:00Z");
+        brief.rejectionFeedbackReviewedAt = OffsetDateTime.parse("2026-03-03T09:00:00Z");
+        when(designBriefRepository.findWithFilters(
+                null, null, null, null, null, null, null, null, null,
+                10, 0, DesignBriefOrderBy.CREATED_AT_DESC, null,
+                DesignReviewFilter.REJECTED_REVIEWED))
+                .thenReturn(List.of(brief));
+        when(designBriefRepository.countWithFilters(
+                null, null, null, null, null, null, null, null, null,
+                DesignReviewFilter.REJECTED_REVIEWED))
+                .thenReturn(1L);
+
+        DesignBriefConnection result = designBriefResolver.getDesignBriefs(
+                null, null, null, null, null, null, null, null, null, null,
+                DesignReviewFilter.REJECTED_REVIEWED, 10, 0, DesignBriefOrderBy.CREATED_AT_DESC);
+
+        assertEquals(
+                brief.rejectionFeedbackReviewedAt,
+                result.getItems().get(0).getRejectionFeedbackReviewedAt());
+        verify(designBriefRepository).findWithFilters(
+                null, null, null, null, null, null, null, null, null,
+                10, 0, DesignBriefOrderBy.CREATED_AT_DESC, null,
+                DesignReviewFilter.REJECTED_REVIEWED);
     }
 }

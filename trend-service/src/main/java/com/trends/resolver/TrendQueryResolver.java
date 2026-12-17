@@ -198,6 +198,8 @@ public class TrendQueryResolver {
         summary.setImageError(brief.imageError);
         summary.setReviewStatus(brief.reviewStatus);
         summary.setRejectionReason(brief.rejectionReason);
+        summary.setRejectedAt(brief.rejectedAt);
+        summary.setRejectionFeedbackReviewedAt(brief.rejectionFeedbackReviewedAt);
         summary.setRecommendedMaterials(
                 materialRecommendationReader.read(brief.recommendedMaterials));
         summary.setPreviewBackgroundColor(
