@@ -30,6 +30,8 @@ public class DesignBriefSummary {
     private String imageError;
     private String reviewStatus;
     private String rejectionReason;
+    private OffsetDateTime rejectedAt;
+    private OffsetDateTime rejectionFeedbackReviewedAt;
     private String voice;
     private String stylePreset;
     private String fontFamily;
@@ -141,6 +143,14 @@ public class DesignBriefSummary {
 
     public String getRejectionReason() { return rejectionReason; }
     public void setRejectionReason(String rejectionReason) { this.rejectionReason = rejectionReason; }
+
+    public OffsetDateTime getRejectedAt() { return rejectedAt; }
+    public void setRejectedAt(OffsetDateTime rejectedAt) { this.rejectedAt = rejectedAt; }
+
+    public OffsetDateTime getRejectionFeedbackReviewedAt() { return rejectionFeedbackReviewedAt; }
+    public void setRejectionFeedbackReviewedAt(OffsetDateTime rejectionFeedbackReviewedAt) {
+        this.rejectionFeedbackReviewedAt = rejectionFeedbackReviewedAt;
+    }
 
     public String getVoice() { return voice; }
     public void setVoice(String voice) { this.voice = voice; }

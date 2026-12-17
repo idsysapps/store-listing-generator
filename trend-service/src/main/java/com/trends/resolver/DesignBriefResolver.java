@@ -266,6 +266,21 @@ public class DesignBriefResolver {
         brief.reviewStatus = "rejected";
         brief.rejectionReason = trimmed.isEmpty() ? null : trimmed;
         brief.rejectedAt = OffsetDateTime.now(ZoneOffset.UTC);
+        brief.rejectionFeedbackReviewedAt = null;
+        designBriefRepository.persist(brief);
+        return toSummary(brief);
+    }
+
+    @Mutation("markRejectionFeedbackReviewed")
+    @Transactional
+    public DesignBriefSummary markRejectionFeedbackReviewed(int briefId) throws GraphQLException {
+        requireAuthentication();
+        DesignBrief brief = designBriefRepository.findById((long) briefId);
+        if (brief == null || !"rejected".equals(brief.reviewStatus)) {
+            return null;
+        }
+
+        brief.rejectionFeedbackReviewedAt = OffsetDateTime.now(ZoneOffset.UTC);
         designBriefRepository.persist(brief);
         return toSummary(brief);
     }
@@ -327,6 +342,8 @@ public class DesignBriefResolver {
         summary.setImageError(brief.imageError);
         summary.setReviewStatus(brief.reviewStatus);
         summary.setRejectionReason(brief.rejectionReason);
+        summary.setRejectedAt(brief.rejectedAt);
+        summary.setRejectionFeedbackReviewedAt(brief.rejectionFeedbackReviewedAt);
         summary.setVoice(brief.voice);
         summary.setStylePreset(brief.stylePreset);
         summary.setFontFamily(brief.fontFamily);

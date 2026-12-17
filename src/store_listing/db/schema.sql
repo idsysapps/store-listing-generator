@@ -196,7 +196,10 @@ CREATE TABLE design_briefs (
     -- An operator rejection. NULL means the design is still in the working list.
     review_status VARCHAR(20),
     rejection_reason TEXT,
-    rejected_at TIMESTAMP WITH TIME ZONE
+    rejected_at TIMESTAMP WITH TIME ZONE,
+    -- When an operator finished reading rejection feedback for follow-up work.
+    -- NULL means still untriaged.
+    rejection_feedback_reviewed_at TIMESTAMP WITH TIME ZONE
 );
 
 ALTER TABLE design_briefs ADD COLUMN IF NOT EXISTS text_plan JSONB;
@@ -217,6 +220,9 @@ ALTER TABLE design_briefs ADD COLUMN IF NOT EXISTS label_plates JSONB;
 ALTER TABLE design_briefs ADD COLUMN IF NOT EXISTS review_status VARCHAR(20);
 ALTER TABLE design_briefs ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
 ALTER TABLE design_briefs ADD COLUMN IF NOT EXISTS rejected_at TIMESTAMP WITH TIME ZONE;
+-- When an operator finished reading rejection feedback for follow-up work.
+-- NULL means still untriaged.
+ALTER TABLE design_briefs ADD COLUMN IF NOT EXISTS rejection_feedback_reviewed_at TIMESTAMP WITH TIME ZONE;
 
 CREATE INDEX idx_design_briefs_product_type ON design_briefs(product_type);
 CREATE INDEX idx_design_briefs_created_at ON design_briefs(created_at);

@@ -127,6 +127,7 @@ class TestDesignReviewMigration:
         assert "review_status VARCHAR(20)" in schema
         assert "rejection_reason TEXT" in schema
         assert "rejected_at TIMESTAMP WITH TIME ZONE" in schema
+        assert "rejection_feedback_reviewed_at TIMESTAMP WITH TIME ZONE" in schema
 
     def test_the_configured_schema_carries_the_review_mark(self) -> None:
         schema = _schema_sql()
@@ -134,9 +135,14 @@ class TestDesignReviewMigration:
         assert "review_status VARCHAR(20)" in schema
         assert "rejection_reason TEXT" in schema
         assert "rejected_at TIMESTAMP WITH TIME ZONE" in schema
+        assert "rejection_feedback_reviewed_at TIMESTAMP WITH TIME ZONE" in schema
         assert "ADD COLUMN IF NOT EXISTS review_status VARCHAR(20)" in migration
         assert "ADD COLUMN IF NOT EXISTS rejection_reason TEXT" in migration
         assert "ADD COLUMN IF NOT EXISTS rejected_at TIMESTAMP WITH TIME ZONE" in migration
+        assert (
+            "ADD COLUMN IF NOT EXISTS rejection_feedback_reviewed_at TIMESTAMP WITH TIME ZONE"
+            in migration
+        )
 
 
 class TestImageAttentionMigration:

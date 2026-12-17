@@ -220,6 +220,9 @@ data:
         review_status VARCHAR(20),
         rejection_reason TEXT,
         rejected_at TIMESTAMP WITH TIME ZONE,
+        -- When an operator finished reading rejection feedback for follow-up work.
+        -- NULL means still untriaged.
+        rejection_feedback_reviewed_at TIMESTAMP WITH TIME ZONE,
         -- How the design carries its words: 'type_hero', 'caption' or 'no_text'.
         copy_mode VARCHAR(20) DEFAULT 'caption',
         -- A short line above a typographic hero word.
@@ -543,6 +546,9 @@ data:
     ALTER TABLE design_briefs ADD COLUMN IF NOT EXISTS review_status VARCHAR(20);
     ALTER TABLE design_briefs ADD COLUMN IF NOT EXISTS rejection_reason TEXT;
     ALTER TABLE design_briefs ADD COLUMN IF NOT EXISTS rejected_at TIMESTAMP WITH TIME ZONE;
+    -- When an operator finished reading rejection feedback for follow-up work.
+    -- NULL means still untriaged.
+    ALTER TABLE design_briefs ADD COLUMN IF NOT EXISTS rejection_feedback_reviewed_at TIMESTAMP WITH TIME ZONE;
 
     -- Table: app_settings (the settings the operator can change without a
     -- redeploy, e.g. which product types the pipeline produces)

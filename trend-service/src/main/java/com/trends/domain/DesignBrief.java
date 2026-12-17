@@ -89,6 +89,11 @@ public class DesignBrief extends PanacheEntityBase {
     @Column(name = "rejected_at")
     public OffsetDateTime rejectedAt;
 
+    // When an operator finished reading rejection feedback for follow-up work.
+    // Null means still untriaged.
+    @Column(name = "rejection_feedback_reviewed_at")
+    public OffsetDateTime rejectionFeedbackReviewedAt;
+
     // The voice of the text of the design: 'deadpan', 'loud' or 'cozy'.
     @Column(name = "voice", length = 20)
     public String voice;
