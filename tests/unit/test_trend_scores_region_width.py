@@ -14,13 +14,12 @@ from pathlib import Path
 from store_listing.ingest.trends.schemas import TrendScore
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCHEMA_SQL = REPO_ROOT / "src" / "store_listing" / "db" / "schema.sql"
-SCHEMAS_PY = REPO_ROOT / "src" / "store_listing" / "ingest" / "trends" / "schemas.py"
+BASELINE = REPO_ROOT / "src" / "store_listing" / "db" / "sql" / "baseline.sql"
 
 
 def test_trend_scores_region_column_accepts_long_names() -> None:
     """GREEN: a 21-char region ("District of Columbia") fits in the column."""
-    schema = SCHEMA_SQL.read_text()
+    schema = BASELINE.read_text()
     assert "region VARCHAR(255)" in schema, "trend_scores.region must be VARCHAR(255)"
 
 

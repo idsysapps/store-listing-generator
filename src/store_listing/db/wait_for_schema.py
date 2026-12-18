@@ -1,4 +1,4 @@
-"""Waits until the database has the columns the code needs.
+"""Waits until Alembic migrations have reached head.
 
 The schema migration runs as a post-upgrade hook, so a new pod can start
 before the migration has finished. The pod waits here instead of failing its
@@ -11,24 +11,15 @@ from __future__ import annotations
 import logging
 import os
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable
 from typing import Any, Final
 
 import psycopg2
+from alembic.script import ScriptDirectory
+
+from store_listing.db.migrate import alembic_config
 
 logger = logging.getLogger(__name__)
-
-# The columns the seed pool needs. A pod that starts before the migration has
-# run waits for them.
-REQUIRED_COLUMNS: Final[tuple[tuple[str, str], ...]] = (
-    ("active_seeds", "origin"),
-    ("active_seeds", "theme"),
-    ("active_seeds", "seasonal_window_end"),
-    # The text-plan pass writes this, so a pod must not serve a brief batch
-    # before the migration has added it (issue #246).
-    ("design_briefs", "text_plan"),
-    ("design_briefs", "label_plates"),
-)
 
 DEFAULT_TIMEOUT_SECONDS: Final[int] = 120
 DEFAULT_INTERVAL_SECONDS: Final[int] = 3
@@ -45,50 +36,71 @@ def connect() -> Any:
     )
 
 
-def missing_columns(
-    connect_fn: Callable[[], Any],
-    required: Iterable[tuple[str, str]] = REQUIRED_COLUMNS,
-) -> list[str]:
-    """The required columns the database does not have yet."""
-    wanted = list(required)
-    tables = {table for table, _ in wanted}
+def head_revision() -> str:
+    """The Alembic head revision id packaged with this build."""
+    script = ScriptDirectory.from_config(alembic_config())
+    heads = script.get_heads()
+    if len(heads) != 1:
+        raise RuntimeError(f"Expected exactly one Alembic head, found {heads!r}")
+    return heads[0]
 
+
+def current_revision(connect_fn: Callable[[], Any] = connect) -> str | None:
+    """The revision recorded in alembic_version, or None if missing."""
     with connect_fn() as conn, conn.cursor() as cur:
         cur.execute(
-            "SELECT table_name, column_name FROM information_schema.columns "
-            "WHERE table_name = ANY(%s)",
-            (list(tables),),
+            "SELECT 1 FROM information_schema.tables "
+            "WHERE table_schema = 'public' AND table_name = 'alembic_version'"
         )
-        present = {(row[0], row[1]) for row in cur.fetchall()}
+        if cur.fetchone() is None:
+            return None
+        cur.execute("SELECT version_num FROM alembic_version LIMIT 1")
+        row = cur.fetchone()
+    return None if row is None else str(row[0])
 
-    return [f"{table}.{column}" for table, column in wanted if (table, column) not in present]
+
+def schema_ready(
+    connect_fn: Callable[[], Any] = connect,
+    expected: str | None = None,
+) -> bool:
+    """True when the database is stamped at the expected Alembic head."""
+    want = expected if expected is not None else head_revision()
+    return current_revision(connect_fn) == want
 
 
 def wait_for_schema(
     connect_fn: Callable[[], Any] = connect,
-    required: Sequence[tuple[str, str]] = REQUIRED_COLUMNS,
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
     interval_seconds: int = DEFAULT_INTERVAL_SECONDS,
     sleep: Callable[[float], None] = time.sleep,
+    expected: str | None = None,
 ) -> bool:
-    """Wait until the database has the required columns.
+    """Wait until Alembic is at head.
 
     True when the schema is ready, False when the wait ran out.
     """
+    want = expected if expected is not None else head_revision()
     deadline = time.monotonic() + timeout_seconds
 
     while True:
         try:
-            missing = missing_columns(connect_fn, required)
-            if not missing:
-                logger.info("The database schema is ready")
+            current = current_revision(connect_fn)
+            if current == want:
+                logger.info("The database schema is ready at %s", want)
                 return True
-            logger.info("Waiting for the database schema: %s", ", ".join(missing))
+            logger.info(
+                "Waiting for the database schema: current=%s expected=%s",
+                current,
+                want,
+            )
         except Exception as e:  # noqa: BLE001
             logger.warning("The database is not ready yet: %s", e)
 
         if time.monotonic() >= deadline:
-            logger.error("The database schema is still not ready after %s seconds", timeout_seconds)
+            logger.error(
+                "The database schema is still not ready after %s seconds",
+                timeout_seconds,
+            )
             return False
 
         sleep(interval_seconds)
