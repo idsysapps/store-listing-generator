@@ -120,7 +120,8 @@ secrets:
   geminiApiKey: ""
 
 postgres:
-  image: registry.access.redhat.com/hi/postgresql:latest
+  # Major upgrades need a dump/restore or pg_upgrade of the data volume.
+  image: registry.access.redhat.com/hi/postgresql:18
   storage: 1Gi
   persistentVolumeClaim:
     create: true
