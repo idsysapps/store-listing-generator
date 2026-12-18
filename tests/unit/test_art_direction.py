@@ -106,6 +106,21 @@ class TestTheLookCannotPaintTheBackground:
         assert "paper texture" in negative
         assert "background texture" in negative
 
+    def test_no_look_asks_the_image_model_for_a_garment(self) -> None:
+        """A look named after a tee made the model draw the tee itself."""
+        garments = ("tee", "t-shirt", "shirt", "hoodie", "sweatshirt")
+        for preset in PRESETS.values():
+            words = preset.prompt.lower().replace(",", " ").split()
+            named = [word for word in words if word in garments]
+            assert not named, f"{preset.id} prompt names a garment: {named}"
+
+    def test_the_negative_keeps_the_garment_out(self) -> None:
+        negative = negative_for(preset_for("distressed_band_tee"))
+
+        assert "no t-shirt" in negative
+        assert "no garment" in negative
+        assert "no mockup" in negative
+
     def test_the_negative_of_an_unknown_look_is_still_a_negative(self) -> None:
         negative = negative_for(None)
 
