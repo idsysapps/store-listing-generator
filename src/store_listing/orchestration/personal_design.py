@@ -13,7 +13,7 @@ import re
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, Final
 
 import httpx
 
@@ -181,11 +181,18 @@ class PersonalDesign:
     search_query_count: int = 0
     note_count: int = 0
     search_errors: tuple[str, ...] = ()
+    # False when a role such as "sleuth" never resolved to a named character.
+    character_resolved: bool = True
 
 
 def research_has_sources(design: PersonalDesign) -> bool:
     """Whether research found facts or reference photos to anchor the graphic."""
     return bool(design.facts) or bool(design.reference_urls)
+
+
+def research_character_ready(design: PersonalDesign) -> bool:
+    """Whether a role-based personal brief resolved its character (issue #394)."""
+    return design.character_resolved
 
 
 def resolve_lettering(
@@ -378,18 +385,77 @@ def _facts_without_guesses(facts: Sequence[str], known: set[str], sentence: str)
 
 
 def lock_characters(subjects: str, characters: Sequence[str]) -> str:
-    """The picture description, with every named character still in it."""
+    """The picture description, with every named character still in it.
+
+    When a name is missing from the model sentence, the draw instruction leads
+    so a generic substitute cannot take the front of the prompt (issue #394).
+    """
     text = " ".join((subjects or "").split())
+    if not characters:
+        return text
+    names = ", ".join(characters)
+    lock = (
+        f"Draw {names} as that character, not a different character and not a generic substitute."
+    )
     missing = [name for name in characters if name.lower() not in text.lower()]
     if missing:
-        text = f"{text} The character is {', '.join(missing)}.".strip()
-    if characters:
-        names = ", ".join(characters)
-        text = (
-            f"{text} Draw {names} as that character, "
-            "not a different character and not a generic substitute."
-        )
+        named = f"The character is {', '.join(missing)}."
+        text = f"{lock} {named} {text}".strip()
+    else:
+        text = f"{text} {lock}"
     return " ".join(text.split())
+
+
+# Franchise words that must not pull characters from a different franchise
+# (Pooh is not in Zootopia; issue #394).
+_FRANCHISE_TOKENS: Final[tuple[tuple[str, frozenset[str]], ...]] = (
+    (
+        "zootopia",
+        frozenset(
+            {
+                "zootopia",
+                "judy hopps",
+                "nick wilde",
+                "flash slothmore",
+                "flash",
+                "hopps",
+                "wilde",
+            }
+        ),
+    ),
+    (
+        "pooh",
+        frozenset({"pooh", "winnie", "tigger", "piglet", "eeyore", "super sleuth"}),
+    ),
+    (
+        "mickey",
+        frozenset({"mickey", "minnie", "goofy", "donald", "runaway railway"}),
+    ),
+)
+
+
+def note_matches_franchise(query: str, note: SearchNote) -> bool:
+    """Whether a search note belongs to the same franchise as the query.
+
+    A Zootopia role search that surfaces Pooh's Super Sleuth is a miss.
+    """
+    query_lower = query.lower()
+    note_lower = f"{note.title} {note.text}".lower()
+    query_franchises = {
+        token
+        for token, members in _FRANCHISE_TOKENS
+        if token in query_lower or any(member in query_lower for member in members)
+    }
+    if not query_franchises:
+        return True
+    note_franchises = {
+        token
+        for token, members in _FRANCHISE_TOKENS
+        if token in note_lower or any(member in note_lower for member in members)
+    }
+    if not note_franchises:
+        return True
+    return bool(query_franchises & note_franchises)
 
 
 def _title_text(title: str) -> str:
@@ -400,11 +466,13 @@ def matching_notes(query: str, notes: Sequence[SearchNote]) -> list[SearchNote]:
     """Notes whose title is the thing that was searched.
 
     A query for one ride also returns the mountain. When any title contains
-    the query, the others are a different subject and are dropped.
+    the query, the others are a different subject and are dropped. A note from
+    another franchise than the query is dropped (issue #394).
     """
     phrase = _title_text(query)
-    exact = [note for note in notes if phrase and phrase in _title_text(note.title)]
-    return exact or list(notes)
+    scoped = [note for note in notes if note_matches_franchise(query, note)]
+    exact = [note for note in scoped if phrase and phrase in _title_text(note.title)]
+    return exact or list(scoped)
 
 
 def _add_query(queries: list[str], query: str) -> None:
@@ -539,8 +607,9 @@ def graphic_prompt(
     if placed and not placed.endswith("."):
         placed = f"{placed}."
     return (
-        "Shirt print artwork. A solid pure magenta field fills every pixel that is "
-        "not the subject, one flat colour edge to edge. No street, no sky, no ground, "
+        "Flat print graphic on a solid pure magenta field that fills every pixel "
+        "that is not the subject, one flat colour edge to edge. No shirt, no hoodie, "
+        "no garment, no mockup, no product photo, no street, no sky, no ground, "
         "no buildings, no crowd, no place photograph, no frame, no backdrop. "
         f"{known}{look}{subjects.strip()} {placed}{line}"
     )
@@ -550,10 +619,10 @@ def rearrange(design: PersonalDesign, seed: int) -> PersonalDesign:
     """The same facts and line in a different arrangement."""
     prompt = graphic_prompt(
         subjects=design.subjects,
-        lettering=None if design.customer_lettering else design.lettering,
+        lettering=None,
         arrangement=arrangement_line(seed),
         facts=design.facts,
-        leave_text_blank=design.customer_lettering,
+        leave_text_blank=True,
     )
     return replace(design, prompt=prompt)
 
@@ -873,6 +942,7 @@ def research_personal_design(
         "note_count": len(notes),
         "search_errors": tuple(search_errors),
     }
+    character_resolved = not bool(role) or resolved is not None or bool(named)
     if design is None:
         subjects = lock_characters(picture, characters)
         missed = _missing_holidays(sentence, subjects)
@@ -889,13 +959,14 @@ def research_personal_design(
                 lettering=None,
                 arrangement=arrangement_line(seed),
                 facts=facts,
-                leave_text_blank=quotes is not None,
+                leave_text_blank=True,
             ),
             lettering=quotes,
             reference_urls=_merged_urls(character_notes, ()),
             facts=facts,
             subjects=subjects,
             customer_lettering=quotes is not None,
+            character_resolved=character_resolved,
             **stats,
         )
 
@@ -933,19 +1004,21 @@ def research_personal_design(
         elements_text = ", ".join(missed_elements)
         subject = f"{subject} Also weave in {elements_text}."
     image_facts = () if from_photos else facts
+    # Lettering is composited later; the image model must not spell (issue #395).
     return PersonalDesign(
         prompt=graphic_prompt(
             subjects=subject,
-            lettering=None if quotes else lettering,
+            lettering=None,
             arrangement=arrangement_line(seed),
             facts=image_facts,
-            leave_text_blank=quotes is not None,
+            leave_text_blank=True,
         ),
         lettering=lettering,
         reference_urls=urls,
         facts=image_facts,
         subjects=subject,
         customer_lettering=quotes is not None,
+        character_resolved=character_resolved,
         **stats,
     )
 

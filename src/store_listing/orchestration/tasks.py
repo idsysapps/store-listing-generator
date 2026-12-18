@@ -176,6 +176,17 @@ def _build_artwork_text_validator() -> Any:
     return ArtworkTextValidator(client=get_vision_client(), model=get_artwork_vision_model())
 
 
+def _build_character_identity_validator() -> Any:
+    """Vision check that a personal render shows the named character (issue #394)."""
+    if not _artwork_text_validation_enabled():
+        return None
+
+    from store_listing.orchestration.artwork_validation import CharacterIdentityValidator
+    from store_listing.orchestration.llm_client import get_artwork_vision_model, get_vision_client
+
+    return CharacterIdentityValidator(client=get_vision_client(), model=get_artwork_vision_model())
+
+
 def _lettering_brief_rewriter() -> Any:
     """Rewrite a lettered scene through the briefs model, then render it again.
 
@@ -767,6 +778,7 @@ def generate_design_images_task() -> dict:
         text_validator=text_validator,
         artwork_validator=_build_artwork_validator(),
         artwork_text_validator=_build_artwork_text_validator(),
+        character_identity_validator=_build_character_identity_validator(),
         hero_validator=_build_hero_validator(),
         product_types=enabled_product_types(DatabaseClient()),
         brief_rewriter=_lettering_brief_rewriter(),
@@ -908,6 +920,7 @@ def generate_single_brief_image_task(brief_id: int) -> dict:
         text_validator=text_validator,
         artwork_validator=_build_artwork_validator(),
         artwork_text_validator=_build_artwork_text_validator(),
+        character_identity_validator=_build_character_identity_validator(),
         hero_validator=_build_hero_validator(),
         brief_rewriter=_lettering_brief_rewriter(),
         listing_writer=_build_listing_writer(),

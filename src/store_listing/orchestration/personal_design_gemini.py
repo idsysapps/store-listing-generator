@@ -27,10 +27,12 @@ from store_listing.orchestration.personal_design import (
     PersonalDesign,
     SearchNote,
     arrangement_line,
+    character_role,
     graphic_prompt,
     lock_characters,
     quoted_lettering,
     search_google_images,
+    specified_characters,
 )
 
 logger = logging.getLogger(__name__)
@@ -242,14 +244,17 @@ def research_personal_design_gemini(
     subjects = lock_characters(scene, character_names)
 
     lettering = quotes if quotes else (research.lettering if research.voice_found else None)
-
+    # Lettering is composited later; the image model must not spell (issue #395).
     prompt = graphic_prompt(
         subjects=subjects,
-        lettering=None if quotes else lettering,
+        lettering=None,
         arrangement=arrangement_line(seed),
         facts=facts,
-        leave_text_blank=quotes is not None,
+        leave_text_blank=True,
     )
+    role = character_role(sentence)
+    named = specified_characters(sentence)
+    character_resolved = not bool(role) or bool(character_names) or bool(named)
 
     return PersonalDesign(
         prompt=prompt,
@@ -260,4 +265,5 @@ def research_personal_design_gemini(
         customer_lettering=quotes is not None,
         search_query_count=len(research.subjects),
         note_count=len(research.subjects),
+        character_resolved=character_resolved,
     )

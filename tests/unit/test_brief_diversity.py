@@ -197,6 +197,7 @@ class _Copy:
     tagline_text: str | None = None
     kicker_text: str | None = None
     scene_description: str | None = None
+    visual_style: str | None = None
     source_seed_ids: list[int] = field(default_factory=list)
 
 
@@ -239,6 +240,20 @@ class TestDevotionIsTheException:
             "Family Faith Anchor",
             "The Bread of Life",
         }
+
+    def test_big_bread_on_a_food_seed_is_not_kept_as_a_devotion(self) -> None:
+        assert not is_devotion_text("Big Bread")
+        brief = _Copy(
+            "Big Bread",
+            headline_text="Bread",
+            visual_style="Lettering only: Lord / Bread / Of The.",
+            source_seed_ids=[7],
+        )
+
+        kept, dropped = enforce_devotion_cap([brief], max_devotional=1, seed_themes={7: "food"})
+
+        assert [b.concept for b in kept] == []
+        assert [b.concept for b in dropped] == ["Big Bread"]
 
 
 def _is_devotion(brief: _Copy) -> bool:

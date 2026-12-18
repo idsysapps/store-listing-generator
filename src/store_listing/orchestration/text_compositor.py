@@ -713,9 +713,17 @@ def _draw_upward_arc(
         along = centre / total
         slope = -rise * math.pi * math.cos(math.pi * along) / total
         angle = -math.degrees(math.atan(slope))
-        glyph = Image.new("RGBA", (int(character_width) + pad * 2, size + pad * 2), (0, 0, 0, 0))
+        # Size the glyph layer from the real ink box + stroke so descenders
+        # and outline are not clipped before rotation (issue #398).
+        left, top, right, bottom = font.getbbox(character)
+        advance = math.ceil(character_width)
+        ink_w = max(advance, right - left)
+        ink_h = max(size, bottom - top)
+        glyph_w = ink_w + pad * 2 + halo * 2
+        glyph_h = ink_h + pad * 2 + halo * 2
+        glyph = Image.new("RGBA", (int(glyph_w), int(glyph_h)), (0, 0, 0, 0))
         ImageDraw.Draw(glyph).text(
-            (pad, pad),
+            (pad + halo - left, pad + halo - top),
             character,
             font=font,
             fill=color,
@@ -725,10 +733,12 @@ def _draw_upward_arc(
         rotated = glyph.rotate(angle, expand=True, resample=Image.Resampling.BICUBIC)
         cx = origin + centre
         cy = baseline - rise * math.sin(math.pi * along)
-        base.alpha_composite(
-            rotated,
-            (int(cx - rotated.width / 2), int(cy - rotated.height / 2)),
-        )
+        paste_x = int(cx - rotated.width / 2)
+        paste_y = int(cy - rotated.height / 2)
+        # Clamp so a clear-band slide cannot hang off the canvas.
+        paste_x = max(0, min(paste_x, base.size[0] - 1))
+        paste_y = max(0, min(paste_y, base.size[1] - 1))
+        base.alpha_composite(rotated, (paste_x, paste_y))
         cursor += character_width + tracking
 
 
@@ -862,7 +872,9 @@ def _draw_roles(
             continue
         own = placed[role.region]
         reserved = tuple(box for region, box in placed.items() if region != role.region)
-        box = _clearer_box(alpha, own, width, height, reserved)
+        # Arched headlines stay in their crest band; sliding them lands on the
+        # subject (issue #398 / brief 552).
+        box = own if role.arc else _clearer_box(alpha, own, width, height, reserved)
         text_box = box
         rule_box: tuple[int, int, int, int] | None = None
         if role.rule:

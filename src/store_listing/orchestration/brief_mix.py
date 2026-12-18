@@ -432,6 +432,7 @@ _DEVOTION_PHRASES: Final[tuple[str, ...]] = (
     "holy",
     "lent",
     "mass",
+    "lord",
 )
 _DEVOTION_PATTERN: Final[re.Pattern[str]] = re.compile(
     rf"(?<!\w)(?:{'|'.join(re.escape(phrase) for phrase in _DEVOTION_PHRASES)})(?!\w)",
@@ -445,6 +446,7 @@ _DEVOTION_FIELDS: Final[tuple[str, ...]] = (
     "scene_description",
     "subtitle_text",
     "footer_text",
+    "visual_style",
 )
 
 
@@ -473,14 +475,17 @@ def _brief_is_devotion(brief: object) -> bool:
 def enforce_devotion_cap[T](
     briefs: Sequence[T],
     max_devotional: int = MAX_DEVOTIONAL_BRIEFS,
+    seed_themes: Mapping[int, str | None] | None = None,
 ) -> tuple[list[T], list[T]]:
     """Keep at most a few devotions and drop the rest, the best first.
 
     An ordinary brief is never dropped for leaving the faith unnamed. The
     event tag does not decide this: a family seed that came back as a prayer
-    is still a devotion.
+    is still a devotion. A devotion rewritten from a non-devotion seed (food,
+    hobby, pet, trade) is dropped even under the cap (issue #396).
     """
     ordered = sorted(briefs, key=lambda brief: (-_confidence(brief), _concept(brief)))
+    themes = seed_themes or {}
 
     kept: list[T] = []
     dropped: list[T] = []
@@ -488,6 +493,17 @@ def enforce_devotion_cap[T](
 
     for brief in ordered:
         if _brief_is_devotion(brief):
+            seed_ids = getattr(brief, "source_seed_ids", None) or ()
+            known_ids = [seed_id for seed_id in seed_ids if seed_id in themes]
+            # Only drop when every linked seed has an explicit non-devotion
+            # theme (food, hobby, …). A missing theme is unknown and still
+            # uses the ordinary devotion cap (issue #396).
+            if known_ids and all(
+                (theme := themes.get(seed_id)) is not None and theme not in _DEVOTION_THEMES
+                for seed_id in known_ids
+            ):
+                dropped.append(brief)
+                continue
             if devotion >= max_devotional:
                 dropped.append(brief)
                 continue

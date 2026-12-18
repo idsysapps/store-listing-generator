@@ -563,7 +563,8 @@ class TestPersonalImageModel:
         call = client.generate_qwen_image.call_args.kwargs
         assert call["seed"] == 2
         assert "solid pure magenta" in call["prompt"]
-        assert call["prompt"].count("Mesa so very, very thankful!") == 1
+        assert "Mesa so very, very thankful!" not in call["prompt"]
+        assert "No lettering" in call["prompt"]
         assert "Jar Jar speaks in a Gungan voice." in call["prompt"]
         assert call["reference_images"] == [b"ref-bytes"]
 

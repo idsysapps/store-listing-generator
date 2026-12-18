@@ -611,6 +611,54 @@ class TestTheTypeStack:
         assert spans[2] > spans[0]
         assert spans[2] > spans[1]
 
+    def test_an_upward_arc_keeps_full_glyph_height(self) -> None:
+        """Arched Anton letters must not be flat-cut at the bottom (issue #398)."""
+        arched = composite_text(
+            blank_canvas("dtf_apparel", transparent=True),
+            LayoutSpec(
+                layout_type="text_only",
+                roles=(
+                    DrawnRole(
+                        text="MID-HEIST",
+                        family="anton",
+                        color="#F5F0E6",
+                        uppercase=True,
+                        region="arc_top",
+                        arc="up",
+                        tracking=0.06,
+                        outline=True,
+                    ),
+                ),
+            ),
+            transparent=True,
+        )
+        straight = composite_text(
+            blank_canvas("dtf_apparel", transparent=True),
+            LayoutSpec(
+                layout_type="text_only",
+                roles=(
+                    DrawnRole(
+                        text="MID-HEIST",
+                        family="anton",
+                        color="#F5F0E6",
+                        uppercase=True,
+                        region="crest_banner",
+                        tracking=0.06,
+                        outline=True,
+                    ),
+                ),
+            ),
+            transparent=True,
+        )
+        arched_ink = np.asarray(Image.open(BytesIO(arched)).convert("RGBA"))[:, :, 3] > 16
+        straight_ink = np.asarray(Image.open(BytesIO(straight)).convert("RGBA"))[:, :, 3] > 16
+        arched_ys = np.where(arched_ink)[0]
+        straight_ys = np.where(straight_ink)[0]
+        assert len(arched_ys) > 0
+        arched_height = int(arched_ys.max() - arched_ys.min()) + 1
+        straight_height = int(straight_ys.max() - straight_ys.min()) + 1
+        assert arched_height >= int(straight_height * 0.85)
+
     def test_an_upward_arc_stays_inside_its_box(self) -> None:
         image_bytes = composite_text(
             blank_canvas("dtf_apparel", transparent=True),

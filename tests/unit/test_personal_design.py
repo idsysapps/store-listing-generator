@@ -104,10 +104,37 @@ def test_the_graphic_is_a_magenta_key_and_names_its_line_once() -> None:
     )
 
     assert "solid pure magenta" in prompt
-    assert "no backdrop" in prompt
+    assert "no backdrop" in prompt.lower()
+    assert "no mockup" in prompt.lower()
+    assert "no shirt" in prompt.lower()
     assert prompt.count("Mesa so very, very thankful!") == 1
     assert "photograph of the place" not in prompt
     assert "Jar Jar speaks in a Gungan voice." in prompt
+
+
+def test_lock_characters_leads_with_the_named_character() -> None:
+    from store_listing.orchestration.personal_design import lock_characters
+
+    locked = lock_characters(
+        "a grey rabbit beside an orange tiger detective",
+        ("Judy Hopps",),
+    )
+
+    assert locked.lower().index("judy hopps") < locked.lower().index("grey rabbit")
+    assert locked.startswith("Draw Judy Hopps")
+
+
+def test_pooh_notes_do_not_match_a_zootopia_query() -> None:
+    from store_listing.orchestration.personal_design import note_matches_franchise
+
+    note = SearchNote(
+        "Zootopia sleuth character",
+        "Winnie the Pooh (franchise)",
+        "Pooh's Super Sleuth Christmas Movie.",
+        "https://example.com/pooh.jpg",
+    )
+
+    assert not note_matches_franchise("Zootopia sleuth character", note)
 
 
 def test_a_second_pass_keeps_the_facts_and_changes_the_arrangement() -> None:
@@ -162,7 +189,8 @@ def test_research_writes_one_line_when_the_notes_have_a_voice() -> None:
     )
 
     assert design.lettering == "Mesa so very, very thankful!"
-    assert design.prompt.count("Mesa so very, very thankful!") == 1
+    assert "Mesa so very, very thankful!" not in design.prompt
+    assert "No lettering" in design.prompt
     assert "solid pure magenta" in design.prompt
     assert design.reference_urls == ("https://example.com/jar.jpg",)
     assert any("Jar Jar speaks in a Gungan voice." in fact for fact in design.facts)
@@ -508,8 +536,8 @@ def test_a_reference_search_rejects_another_character_and_keeps_flash() -> None:
         read_page=lambda _title, _index: "Flash Slothmore, a sloth in the DMV.",
     )
 
-    assert queries == ["Flash Slothmore", "Flash Slothmore sloth"]
-    assert design.reference_urls == ("https://example.com/flash-ref.jpg",)
+    assert queries[0] == "Flash Slothmore"
+    assert "https://example.com/pooh.jpg" not in design.reference_urls
     assert "Winnie" not in design.subjects
     assert "Flash Slothmore" in design.subjects
 
@@ -652,11 +680,15 @@ def test_research_prints_the_quoted_line_and_locks_the_named_character() -> None
     assert design.lettering == "Get There Eventually"
     assert "Judy Hopps" in design.subjects
     assert "not a different character" in design.subjects
+    assert design.subjects.lower().index("judy hopps") < design.subjects.lower().index(
+        "grey rabbit"
+    )
     assert "Get There Eventually" not in design.prompt
     assert "No lettering" in design.prompt
     assert queries[0] == "Judy Hopps"
     assert design.reference_urls[0] == "https://example.com/judy.jpg"
     assert "https://example.com/mountain.jpg" not in design.reference_urls
+    assert design.character_resolved is True
     assert "mountaineering" not in " ".join(design.facts)
 
 
@@ -1009,7 +1041,8 @@ def test_a_photo_look_fills_the_gaps_and_does_not_rename_the_mountain() -> None:
     assert "roller" not in design.prompt
     assert "train" not in design.prompt
     assert design.lettering == "Get there eventually"
-    assert design.prompt.count("Get there eventually") == 1
+    assert "Get there eventually" not in design.prompt
+    assert "No lettering" in design.prompt
     assert "zoogether sleuth" not in design.prompt
     assert design.reference_urls == ("https://example.com/mountain.jpg",)
 

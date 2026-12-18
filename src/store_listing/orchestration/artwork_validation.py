@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -29,7 +30,10 @@ __all__ = [
     "ARTWORK",
     "ARTWORK_CLASSIFICATION_PROMPT",
     "ARTWORK_TEXT_PROMPT",
+    "CHARACTER_IDENTITY_PROMPT",
     "HAS_TEXT",
+    "MATCH",
+    "MISMATCH",
     "NO_LETTERING",
     "PRODUCT",
     "UNKNOWN",
@@ -37,7 +41,10 @@ __all__ = [
     "ArtworkTextValidator",
     "ArtworkValidationResult",
     "ArtworkValidator",
+    "CharacterIdentityResult",
+    "CharacterIdentityValidator",
     "NoTextResult",
+    "parse_identity_verdict",
     "parse_text_verdict",
     "parse_verdict",
 ]
@@ -64,6 +71,15 @@ ARTWORK_CLASSIFICATION_PROMPT = (
 ARTWORK_TEXT_PROMPT = (
     "Look at this image. Does it contain readable marks: words, digits, labels, "
     "or handwriting? Answer TEXT if it does, otherwise NOTEXT."
+)
+
+MATCH = "match"
+MISMATCH = "mismatch"
+
+CHARACTER_IDENTITY_PROMPT = (
+    "Look at this image. Does it show the named character(s) below as that "
+    "character, not a generic substitute and not a different franchise "
+    "character? Answer MATCH if it does, MISMATCH if it does not."
 )
 
 
@@ -98,6 +114,25 @@ class NoTextResult:
     matched: bool
     verdict: str
     error: str | None = None
+
+
+@dataclass
+class CharacterIdentityResult:
+    """Whether the picture shows the named character(s)."""
+
+    matched: bool
+    verdict: str
+    error: str | None = None
+
+
+def parse_identity_verdict(answer: str | None) -> str:
+    """Normalize a MATCH/MISMATCH answer from the vision model."""
+    text = (answer or "").strip().upper()
+    if re.search(r"\bMISMATCH\b", text):
+        return MISMATCH
+    if re.search(r"\bMATCH\b", text):
+        return MATCH
+    return UNKNOWN
 
 
 def parse_verdict(answer: str) -> str:
@@ -250,6 +285,51 @@ class ArtworkTextValidator:
         described = (scene or "").strip()
         if described:
             prompt = f"{prompt} The picture was asked to show: {described}."
+        response = self._client.chat.completions.create(
+            model=self._model,
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {"type": "image_url", "image_url": {"url": data_url}},
+                    ],
+                }
+            ],
+        )
+        return response.choices[0].message.content or ""
+
+
+class CharacterIdentityValidator:
+    """Checks that a personal render shows the named character (issue #394).
+
+    An unreadable answer is ``unknown`` and the image is kept: a vision model
+    that is down must not throw away good designs.
+    """
+
+    def __init__(self, *, client: Any, model: str) -> None:
+        self._client = client
+        self._model = model
+
+    def validate(self, image_bytes: bytes, *, characters: Sequence[str]) -> CharacterIdentityResult:
+        names = [name.strip() for name in characters if name and name.strip()]
+        if not names:
+            return CharacterIdentityResult(matched=True, verdict=MATCH)
+        try:
+            data_url = encode_image_for_vision(image_bytes)
+            answer = self._classify(data_url, names)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Character identity validation failed: %s", e)
+            return CharacterIdentityResult(matched=True, verdict=UNKNOWN, error=str(e))
+        verdict = parse_identity_verdict(answer)
+        if verdict == UNKNOWN:
+            logger.warning("The character identity verdict could not be read: %r", answer)
+            return CharacterIdentityResult(matched=True, verdict=UNKNOWN)
+        return CharacterIdentityResult(matched=verdict == MATCH, verdict=verdict)
+
+    def _classify(self, data_url: str, names: list[str]) -> str:
+        listed = ", ".join(names)
+        prompt = f"{CHARACTER_IDENTITY_PROMPT} Named character(s): {listed}."
         response = self._client.chat.completions.create(
             model=self._model,
             messages=[

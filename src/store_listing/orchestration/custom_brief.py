@@ -52,6 +52,7 @@ from store_listing.orchestration.llm_client import (
 from store_listing.orchestration.personal_design import (
     MAX_QUERIES,
     look_at_reference,
+    research_character_ready,
     research_has_sources,
     research_personal_design,
     search_personal,
@@ -647,6 +648,14 @@ def create_custom_brief(
                 list(design.search_errors),
             )
             return _abandon(db_client, brief_id, watch, _EMPTY_RESEARCH)
+        if not research_character_ready(design):
+            return _abandon(
+                db_client,
+                brief_id,
+                watch,
+                "The character role never resolved to a named character. "
+                "Name the character and try again.",
+            )
         brief = replace(
             brief,
             concept=words,
@@ -654,7 +663,9 @@ def create_custom_brief(
             scene_description=design.prompt,
             tagline_text=None,
             kicker_text=None,
-            copy_mode=CAPTION if design.customer_lettering else NO_TEXT,
+            # Any research lettering is composited; the model must not spell it
+            # (issue #395).
+            copy_mode=CAPTION if design.lettering else NO_TEXT,
             personal_use=True,
             style_preset=requested_style or brief.style_preset,
         )

@@ -148,7 +148,9 @@ Return one review for every brief. Use these actions:
 - tagline: KEEP, DROP or REWRITE.
 - overall_action: KEEP when the idea is worth making; REJECT when the concept
   is only a scene, a product description or a list of objects, even if a line
-  could be written for it. REJECT when the design is outside the merchandise
+  could be written for it. REJECT when a food, hobby, pet or trade is rewritten
+  as a saint, sacrament or prayer. REJECT when the concept is only a vague noun
+  without one wearable thought. REJECT when the design is outside the merchandise
   library below. A seasonal costume is allow-listed. Do not rewrite an excluded
   idea into a softer version of it. Judge the idea before the copy.
 - design_stands_alone: true when the concept and the illustration already

@@ -460,6 +460,37 @@ class DesignBriefResolverTest {
     }
 
     @Test
+    void testRequestRegeneration_RejectsAnUnknownStylePreset() throws GraphQLException {
+        DesignBrief brief = makeBrief(1, "Skeleton Yoga", "dtf_apparel");
+        brief.personalUse = false;
+        brief.stylePreset = "halftone_comic";
+        brief.imageStatus = "complete";
+        when(designBriefRepository.findById(1L)).thenReturn(brief);
+
+        DesignBriefSummary result = designBriefResolver.requestRegeneration(
+                1, "look", "not_a_look", null);
+
+        assertEquals("halftone_comic", brief.stylePreset);
+        assertEquals("complete", brief.imageStatus);
+        assertNotNull(result);
+        verify(designBriefRepository, never()).persist(brief);
+        verify(celeryTaskDispatcher, never()).dispatchGenerateSingleBriefImage(anyInt());
+    }
+
+    @Test
+    void testRequestRegeneration_RejectsPersonalLookOnSellableBrief() throws GraphQLException {
+        DesignBrief brief = makeBrief(1, "Skeleton Yoga", "dtf_apparel");
+        brief.personalUse = false;
+        brief.stylePreset = "vintage_screenprint";
+        when(designBriefRepository.findById(1L)).thenReturn(brief);
+
+        designBriefResolver.requestRegeneration(1, "look", "photorealistic", null);
+
+        assertEquals("vintage_screenprint", brief.stylePreset);
+        verify(celeryTaskDispatcher, never()).dispatchGenerateSingleBriefImage(anyInt());
+    }
+
+    @Test
     void testRequestRegeneration_KeepsTheLookWhenNoneIsGiven() throws GraphQLException {
         DesignBrief brief = makeBrief(1, "Skeleton Yoga", "dtf_apparel");
         brief.voice = "deadpan";
