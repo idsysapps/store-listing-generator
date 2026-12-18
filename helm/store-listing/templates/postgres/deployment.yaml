@@ -58,8 +58,6 @@ spec:
           volumeMounts:
             - name: postgres-data
               mountPath: /var/lib/postgresql/data
-            - name: schema
-              mountPath: /docker-entrypoint-initdb.d
       volumes:
         - name: postgres-data
           {{- if .Values.postgres.persistentVolumeClaim.create }}
@@ -68,6 +66,3 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
-        - name: schema
-          configMap:
-            name: {{ include "store-listing.fullname" . }}-schema

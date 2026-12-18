@@ -13,6 +13,7 @@ VALUES_YAML = HELM_DIR / "values.yaml"
 CONFIGMAP_YAML = HELM_DIR / "templates" / "configmap.yaml"
 APP_DEPLOYMENT_YAML = HELM_DIR / "templates" / "app" / "deployment.yaml"
 TREND_SERVICE_YAML = HELM_DIR / "templates" / "trend-service" / "deployment.yaml"
+BASELINE_SQL = REPO_ROOT / "src" / "store_listing" / "db" / "sql" / "baseline.sql"
 
 
 def test_the_configmap_ships_the_scope() -> None:
@@ -52,7 +53,7 @@ def test_the_chart_defines_the_scope() -> None:
     assert match.group(1).strip() == "", "the chart produces every known type by default"
 
 
-def test_the_migration_creates_the_settings_table() -> None:
-    configmap = CONFIGMAP_YAML.read_text()
+def test_the_baseline_creates_the_settings_table() -> None:
+    baseline = BASELINE_SQL.read_text()
 
-    assert "CREATE TABLE IF NOT EXISTS app_settings" in configmap
+    assert "CREATE TABLE app_settings" in baseline

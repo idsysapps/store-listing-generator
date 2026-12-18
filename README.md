@@ -142,8 +142,10 @@ cd store-listing-generator
 # Start database and Redis services
 podman-compose up -d postgres redis
 
-# Setup database schema
-psql -h localhost -U postgres -d store_listing -f src/store_listing/db/schema.sql
+# Setup database schema (Alembic)
+DATABASE_HOST=localhost DATABASE_NAME=store_listing \
+  DATABASE_USER=postgres DATABASE_PASSWORD=postgres \
+  uv run python -m store_listing.db.migrate
 
 # Install dependencies
 pip install uv
@@ -192,14 +194,18 @@ celery -A store_listing.orchestration.tasks call fetch_trends_manual --args='[["
 
 ### Database Schema
 
-The database schema is located at `src/store_listing/db/schema.sql`.
+Schema changes go through Alembic. The baseline DDL lives at
+`src/store_listing/db/sql/baseline.sql`; incremental revisions are under
+`src/store_listing/db/alembic/versions/`.
 
 ```bash
-# Connect to PostgreSQL
-psql -h localhost -U postgres -d store_listing
+# Apply migrations
+DATABASE_HOST=localhost DATABASE_NAME=store_listing \
+  DATABASE_USER=postgres DATABASE_PASSWORD=postgres \
+  uv run python -m store_listing.db.migrate
 
-# Run schema
-\i src/store_listing/db/schema.sql
+# Create a new revision after editing models/SQL
+uv run alembic -c src/store_listing/db/alembic.ini revision -m "describe the change"
 ```
 
 **Tables:**
@@ -294,7 +300,9 @@ pre-commit run ruff --files src/
 store-listing-generator/
 ├── src/store_listing/
 │   ├── db/
-│   │   └── schema.sql           # PostgreSQL schema
+│   │   ├── sql/baseline.sql     # Fresh-install DDL
+│   │   ├── alembic/             # Alembic env + versioned revisions
+│   │   └── migrate.py           # Stamp DIY DBs + upgrade to head
 │   ├── ingest/
 │   │   └── trends/
 │   │       ├── google_trends.py # Google Trends client

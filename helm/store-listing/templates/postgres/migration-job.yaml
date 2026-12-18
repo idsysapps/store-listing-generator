@@ -22,34 +22,35 @@ spec:
       restartPolicy: Never
       containers:
         - name: migrate
-          image: {{ .Values.postgres.image }}
-          command: ["/bin/bash", "-c"]
-          args:
-            - |-
-              psql -v ON_ERROR_STOP=1 \
-                "postgresql://$PGUSER:$PGPASSWORD@{{ include "store-listing.postgres.fullname" . }}:5432/$PGDATABASE" \
-                -f /migrate/migrations.sql
+          image: {{ .Values.app.image }}
+          imagePullPolicy: Always
+          command: ["python", "-m", "store_listing.db.migrate"]
           env:
-            - name: PGPASSWORD
+            - name: DATABASE_HOST
               valueFrom:
-                secretKeyRef:
-                  name: {{ include "store-listing.fullname" . }}-secrets
-                  key: POSTGRESQL_PASSWORD
-            - name: PGUSER
+                configMapKeyRef:
+                  name: {{ include "store-listing.fullname" . }}-config
+                  key: DATABASE_HOST
+            - name: DATABASE_PORT
               valueFrom:
-                secretKeyRef:
-                  name: {{ include "store-listing.fullname" . }}-secrets
-                  key: POSTGRESQL_USER
-            - name: PGDATABASE
+                configMapKeyRef:
+                  name: {{ include "store-listing.fullname" . }}-config
+                  key: DATABASE_PORT
+            - name: DATABASE_NAME
               valueFrom:
                 configMapKeyRef:
                   name: {{ include "store-listing.fullname" . }}-config
                   key: DATABASE_NAME
-          volumeMounts:
-            - name: migrations
-              mountPath: /migrate
-      volumes:
-        - name: migrations
-          configMap:
-            name: {{ include "store-listing.fullname" . }}-migrations
+            - name: DATABASE_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "store-listing.fullname" . }}-secrets
+                  key: DATABASE_USER
+            - name: DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "store-listing.fullname" . }}-secrets
+                  key: DATABASE_PASSWORD
+          resources:
+            {{- toYaml .Values.app.resources | nindent 12 }}
 {{- end }}

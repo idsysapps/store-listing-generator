@@ -18,6 +18,8 @@ dependencies = [
     "Pillow>=10.0.0",
     "numpy>=1.26",
     "google-genai>=3.6.1",
+    "alembic>=1.14",
+    "sqlalchemy>=2.0",
 ]
 
 [project.optional-dependencies]
