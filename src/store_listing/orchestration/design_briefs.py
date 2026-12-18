@@ -587,6 +587,8 @@ def screen_scene(scene: str | None, concept: str | None = None) -> str | None:
     for phrase in _PRODUCT_CONTEXT_PHRASES:
         if _positive_mention(text, phrase):
             return f"the scene describes a product context: '{phrase}'"
+    if _positive_mention(text, "dictionary entry"):
+        return "the scene describes a dictionary entry text layout instead of a flat graphic"
     for noun in _PRODUCT_NOUNS:
         if _positive_mention(text, noun):
             return f"the scene names the product '{noun}'"
@@ -876,6 +878,9 @@ def _brief_from(
             if rejections is not None:
                 rejections.append(f"{scene_reason} (scene: {scene_description!r})")
             return None
+    elif b.get("copy_mode") == NO_TEXT:
+        logger.warning("Skipping brief %r: no_text brief missing scene_description", concept)
+        return None
 
     if layout_type == "text_only":
         headline_text = headline_for_text_only(concept, headline_text)
@@ -950,8 +955,28 @@ def _brief_from(
         stacked_kicker=held_kicker,
         subtitle_text=subtitle_text,
         footer_text=footer_text,
-        label_plates=plates_from_value(b.get("label_plates")),
+        label_plates=(
+            plates_from_value(b.get("label_plates"))
+            if _scene_supports_label_plates(scene_description)
+            else ()
+        ),
     )
+
+
+_LABEL_PLATE_SCENE_RE = re.compile(
+    r"\b(?:blank|unlabeled|unlabelled|empty)\s+"
+    r"(?:button|buttons|key|keys|control|controls|dial|dials|switch|switches|"
+    r"plate|plates|plaque|plaques|tag|tags|badge|badges|panel|panels|"
+    r"box|boxes|shape|shapes|tab|tabs|slot|slots|gauge|gauges|ribbon|ribbons|banner|banners)\b",
+    re.IGNORECASE,
+)
+
+
+def _scene_supports_label_plates(scene: str | None) -> bool:
+    """Whether the scene describes blank controls/shapes that label_plates can stamp."""
+    if not scene:
+        return False
+    return bool(_LABEL_PLATE_SCENE_RE.search(scene))
 
 
 def _usable_materials(
@@ -1920,12 +1945,14 @@ def _lettering_rewrite_messages(
     scene = (str(brief_row.get("scene_description") or "")).strip()
     headline = brief_row.get("headline_text") or "none"
     system = (
-        "The image model drew writing into this design. Write a different picture "
-        "of the same idea.\n"
+        "The image model drew writing or a product mockup into this design. Write a "
+        "different flat-graphic picture of the same idea.\n"
         f"{reason}\n"
         'Return ONLY JSON: {"scene_description": "..."}.\n'
         "One sentence, under 35 words. No signs, labels, badges, menus, screens, "
-        "newspapers, packaging, or anything a person would read. Do not put the "
+        "newspapers, packaging, or anything a person would read. For clocks, dials, "
+        "gauges, or calendars, explicitly specify blank, numeral-free faces with no "
+        "digits or numbers. Do not put the "
         "headline in the scene. Do not return the previous scene. Do not name the "
         "product the design is printed on.\n"
     )

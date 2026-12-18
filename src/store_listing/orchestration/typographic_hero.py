@@ -217,7 +217,11 @@ def build_typographic_hero_prompt(copy: HeroCopy) -> str:
     finish = (
         "Thick black outline, hard offset shadow, flat "
         if copy.sticker
-        else "Clean outline, no offset shadow, no white sticker border, flat "
+        else (
+            "Clean outline, no offset shadow, no white sticker border, "
+            "no solid white backing plate, no halftone dots on the background, "
+            "crisp hard edges against the background, flat "
+        )
     )
     parts.append(
         finish + f"{' '.join(palette)} palette, {copy.background}, generous margin, "

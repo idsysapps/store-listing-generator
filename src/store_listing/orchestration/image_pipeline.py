@@ -1275,6 +1275,7 @@ def _generate_single_brief(
     attempts = 0
     artwork_attempts = 0
     lettering_attempts = 0
+    label_plate_attempts = 0
     text_attempts = 0
     rewritten_ids = rewritten_brief_ids if rewritten_brief_ids is not None else set()
 
@@ -1332,13 +1333,26 @@ def _generate_single_brief(
                     )
                     retry_hint = ARTWORK_RETRY_HINT
                     continue
-                return _needs_attention(
-                    db_client,
-                    brief_id,
+                message = (
                     "The illustration came back as a product or mockup. Update the "
                     "scene to a flat graphic with no product, mockup or product photo, "
-                    "then regenerate.",
+                    "then regenerate."
                 )
+                if (
+                    _scene_rewritten_for_lettering(
+                        brief_row,
+                        message,
+                        db_client=db_client,
+                        brief_rewriter=brief_rewriter,
+                        rewritten_brief_ids=rewritten_ids,
+                    )
+                    is not None
+                ):
+                    brief = _brief_for_render(brief_row)
+                    artwork_attempts = 0
+                    retry_hint = ""
+                    continue
+                return _needs_attention(db_client, brief_id, message)
             if artwork.verdict == "unknown":
                 logger.warning(
                     "Brief %d: the artwork could not be judged (%s), keeping the image",
@@ -1470,6 +1484,17 @@ def _generate_single_brief(
 
         labeled = _apply_label_plates(result, brief)
         if labeled is None:
+            label_plate_attempts += 1
+            if label_plate_attempts <= 1:
+                logger.warning(
+                    "Brief %d: blank controls could not be labeled, retrying",
+                    brief_id,
+                )
+                retry_hint = (
+                    "Draw distinct, flat, clearly separated blank shapes for each "
+                    "control or plate with no text inside them."
+                )
+                continue
             return _needs_attention(
                 db_client,
                 brief_id,
