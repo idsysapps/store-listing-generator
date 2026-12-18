@@ -337,3 +337,11 @@ class TestNoTextGate:
 
         assert result.matched is False
         assert result.error is not None
+
+
+class TestArtworkClassificationPrompt:
+    def test_flat_icon_rows_and_grids_are_classified_as_artwork(self) -> None:
+        from store_listing.orchestration.artwork_validation import ARTWORK_CLASSIFICATION_PROMPT
+
+        assert "isolated icons" in ARTWORK_CLASSIFICATION_PROMPT
+        assert "physical sticker sheet" in ARTWORK_CLASSIFICATION_PROMPT

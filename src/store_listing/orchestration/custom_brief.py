@@ -355,6 +355,15 @@ def _read_brief(
     )
 
 
+def _extract_brief_payload(obj: dict[str, Any]) -> Any:
+    """Return the nested 'brief' dict, or the top-level dict when unwrapped."""
+    if "brief" in obj:
+        return obj.get("brief")
+    if "concept" in obj:
+        return obj
+    return None
+
+
 def read_custom_brief(
     text: str,
     enabled: Sequence[str] | None = None,
@@ -373,7 +382,7 @@ def read_custom_brief(
     if objects:
         reason = "the answer has no usable brief"
         for obj in objects:
-            brief, why = _read_brief(obj.get("brief"), enabled, personal_use)
+            brief, why = _read_brief(_extract_brief_payload(obj), enabled, personal_use)
             if brief is not None:
                 return brief, None
             reason = why
@@ -384,7 +393,7 @@ def read_custom_brief(
     # the object is closed and read (issue #232).
     repaired = repair_truncated_object(text)
     if repaired is not None:
-        brief, why = _read_brief(repaired.get("brief"), enabled, personal_use)
+        brief, why = _read_brief(_extract_brief_payload(repaired), enabled, personal_use)
         if brief is not None:
             logger.warning(
                 "The answer was cut short; the brief was read from the part that arrived"

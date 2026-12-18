@@ -2848,3 +2848,66 @@ class TestRewriteLetteredBrief:
 
         assert rewrite_lettered_brief(llm, "briefs-model", self._row(), "lettering") is None
         assert llm.with_raw_response.create.call_count == 1
+
+
+class TestSceneAndLabelPlateGuards:
+    def test_dictionary_entry_scene_is_screened_out(self) -> None:
+        from store_listing.orchestration.design_briefs import screen_scene
+
+        reason = screen_scene("Dictionary entry: 'Trailhead' - where path meets adventure")
+        assert reason is not None
+        assert "dictionary entry" in reason
+
+    def test_no_text_brief_without_scene_description_is_skipped(self) -> None:
+        response = json.dumps(
+            {
+                "briefs": [
+                    {
+                        "concept": "Ordinary objects in extraordinary scale",
+                        "product_type": "dtf_apparel",
+                        "confidence": 80,
+                        "source_seed_ids": [1],
+                        "copy_mode": "no_text",
+                    }
+                ]
+            }
+        )
+        assert parse_brief_response(response) == []
+
+    def test_ungrounded_label_plates_are_dropped(self) -> None:
+        response = json.dumps(
+            {
+                "briefs": [
+                    {
+                        "concept": "Ordinary superhero with a mundane power",
+                        "product_type": "dtf_apparel",
+                        "confidence": 80,
+                        "source_seed_ids": [1],
+                        "scene_description": "ordinary person in street clothes with a glowing aura",
+                        "label_plates": [{"region": "center", "marks": ["The", "Day"]}],
+                    }
+                ]
+            }
+        )
+        result = parse_brief_response(response)
+        assert len(result) == 1
+        assert result[0].label_plates == ()
+
+    def test_grounded_label_plates_are_kept(self) -> None:
+        response = json.dumps(
+            {
+                "briefs": [
+                    {
+                        "concept": "Coffee machine control panel",
+                        "product_type": "dtf_apparel",
+                        "confidence": 80,
+                        "source_seed_ids": [1],
+                        "scene_description": "retro espresso panel with two blank buttons in the center",
+                        "label_plates": [{"region": "center", "marks": ["ON", "GO"]}],
+                    }
+                ]
+            }
+        )
+        result = parse_brief_response(response)
+        assert len(result) == 1
+        assert len(result[0].label_plates) == 1
