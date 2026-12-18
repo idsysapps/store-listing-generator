@@ -163,8 +163,8 @@ PRESETS: Final[dict[str, Preset]] = {
         id="distressed_band_tee",
         label="Distressed band tee",
         prompt=(
-            "distressed band tee graphic, cracked ink, heavy wear, high contrast, "
-            "bold simple shapes"
+            "distressed vintage concert print graphic, cracked ink, heavy wear, "
+            "high contrast, bold simple shapes"
         ),
         negative="clean vector, glossy, pastel, cute, 3d render",
         palette=("#2A2A2A", "#E8E1D5", "#8C1C13"),
@@ -339,6 +339,8 @@ def negative_for(preset: Preset | None, *, allow_surface: bool = False) -> str:
         parts.append("no surface")
     parts.append("no lettering")
     parts.append("no halftone dots, no Ben-Day dots, no dot screen")
+    # A drawn garment survives the cutout as an outline around the subject.
+    parts.append("no t-shirt, no shirt, no garment, no mockup")
     if allow_surface:
         # The carrier itself may be a sign; it has to stay blank. Naming the
         # lettered objects around it keeps a diner from growing a "DINER"

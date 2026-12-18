@@ -708,6 +708,8 @@ def _draw_upward_arc(
     cursor = 0.0
     origin = x + (width - total) / 2
     pad = max(4, halo + 2)
+    # One vertical reference for the whole run, so a hyphen keeps its height.
+    _, line_top, _, line_bottom = font.getbbox(text)
     for character, character_width in zip(text, widths):
         centre = cursor + character_width / 2
         along = centre / total
@@ -715,7 +717,8 @@ def _draw_upward_arc(
         angle = -math.degrees(math.atan(slope))
         # Size the glyph layer from the real ink box + stroke so descenders
         # and outline are not clipped before rotation (issue #398).
-        left, top, right, bottom = font.getbbox(character)
+        left, _, right, _ = font.getbbox(character)
+        top, bottom = line_top, line_bottom
         advance = math.ceil(character_width)
         ink_w = max(advance, right - left)
         ink_h = max(size, bottom - top)

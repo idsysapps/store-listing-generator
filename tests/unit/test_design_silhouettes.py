@@ -659,6 +659,45 @@ class TestTheTypeStack:
         straight_height = int(straight_ys.max() - straight_ys.min()) + 1
         assert arched_height >= int(straight_height * 0.85)
 
+    def test_an_arched_hyphen_sits_at_mid_height(self) -> None:
+        """A hyphen on the arch stays between the letters, not at the cap line."""
+        arched = composite_text(
+            blank_canvas("dtf_apparel", transparent=True),
+            LayoutSpec(
+                layout_type="text_only",
+                roles=(
+                    DrawnRole(
+                        text="H-H",
+                        family="anton",
+                        color="#F5F0E6",
+                        uppercase=True,
+                        region="arc_top",
+                        arc="up",
+                        tracking=0.3,
+                    ),
+                ),
+            ),
+            transparent=True,
+        )
+        ink = np.asarray(Image.open(BytesIO(arched)).convert("RGBA"))[:, :, 3] > 16
+        columns = np.where(ink.any(axis=0))[0]
+        breaks = np.where(np.diff(columns) > 1)[0]
+        runs = np.split(columns, breaks + 1)
+        assert len(runs) == 3, f"expected H, hyphen, H; got {len(runs)} runs"
+
+        def vertical_span(run: np.ndarray) -> tuple[float, float]:
+            ys = np.where(ink[:, run.min() : run.max() + 1].any(axis=1))[0]
+            return float(ys.min()), float(ys.max())
+
+        left_top, left_bottom = vertical_span(runs[0])
+        dash_top, dash_bottom = vertical_span(runs[1])
+        letter_height = left_bottom - left_top
+        dash_centre = (dash_top + dash_bottom) / 2
+        letter_centre = (left_top + left_bottom) / 2
+        assert letter_centre - dash_centre < letter_height * 0.35, (
+            "the hyphen rose to the cap line instead of sitting at mid-height"
+        )
+
     def test_an_upward_arc_stays_inside_its_box(self) -> None:
         image_bytes = composite_text(
             blank_canvas("dtf_apparel", transparent=True),
