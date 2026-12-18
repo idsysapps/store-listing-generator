@@ -321,33 +321,42 @@ class TestGenerateImagesForBriefs:
         assert "transparent" in call_kwargs["image_key_transparent"]
 
     def test_a_personal_brief_is_drawn_by_qwen_with_its_line(self) -> None:
+        from io import BytesIO
+
+        from PIL import Image
+
+        blank = BytesIO()
+        Image.new("RGB", (64, 80), (255, 0, 255)).save(blank, format="PNG")
         db = _mock_db_client(
             briefs=[
                 _brief(
                     product_type="dtf_apparel",
                     personal_use=True,
-                    copy_mode="no_text",
-                    scene_description=(
-                        "Shirt print. One line of lettering, spelled exactly: "
-                        '"Mesa so very, very thankful!"'
-                    ),
+                    copy_mode="caption",
+                    layout_type="text_top",
+                    headline_text="Mesa so very, very thankful!",
+                    scene_description="a tall Gungan, isolated on magenta.",
                     text_plan={
                         "subjects": "a tall Gungan",
                         "facts": ["Jar Jar speaks in a Gungan voice."],
                         "lettering": "Mesa so very, very thankful!",
+                        "customer_lettering": True,
                         "reference_urls": [],
                     },
                 )
             ]
         )
         comfyui = _comfyui_client()
-        comfyui.generate_qwen_image.return_value = ComfyUIResult(image_bytes=b"raw", prompt_id="q")
-        lettering = _artwork_text_validator(True)
+        comfyui.generate_qwen_image.return_value = ComfyUIResult(
+            image_bytes=blank.getvalue(), prompt_id="q"
+        )
+        lettering = _artwork_text_validator(False)
+        s3 = MagicMock()
 
         result = generate_images_for_briefs(
             db_client=db,
             comfyui_client=comfyui,
-            s3_client=MagicMock(),
+            s3_client=s3,
             bucket="test-bucket",
             artwork_text_validator=lettering,
         )
@@ -356,9 +365,11 @@ class TestGenerateImagesForBriefs:
         comfyui.generate_image.assert_not_called()
         comfyui.generate_flux2_image.assert_not_called()
         prompt = comfyui.generate_qwen_image.call_args.kwargs["prompt"]
-        assert prompt.count("Mesa so very, very thankful!") == 1
-        lettering.validate.assert_not_called()
-        lettering.validate_no_text.assert_not_called()
+        assert "Mesa so very, very thankful!" not in prompt
+        assert "No lettering" in prompt
+        lettering.validate.assert_called()
+        raw = s3.put_object.call_args_list[0].kwargs["Body"]
+        assert raw != blank.getvalue()
 
     def test_a_quoted_personal_line_is_composited_and_not_asked_of_the_model(self) -> None:
         from io import BytesIO

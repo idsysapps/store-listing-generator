@@ -161,6 +161,32 @@ class TestParseTextVerdict:
         assert parse_text_verdict("") == UNKNOWN
 
 
+class TestCharacterIdentityValidator:
+    def test_match_keeps_the_named_character(self) -> None:
+        from store_listing.orchestration.artwork_validation import CharacterIdentityValidator
+
+        validator = CharacterIdentityValidator(client=_client("MATCH"), model="vl")
+        result = validator.validate(_image_bytes(), characters=("Judy Hopps",))
+        assert result.matched is True
+        assert result.verdict == "match"
+
+    def test_mismatch_rejects_a_generic_substitute(self) -> None:
+        from store_listing.orchestration.artwork_validation import CharacterIdentityValidator
+
+        validator = CharacterIdentityValidator(client=_client("MISMATCH"), model="vl")
+        result = validator.validate(_image_bytes(), characters=("Judy Hopps",))
+        assert result.matched is False
+        assert result.verdict == "mismatch"
+
+    def test_unknown_keeps_the_image(self) -> None:
+        from store_listing.orchestration.artwork_validation import CharacterIdentityValidator
+
+        validator = CharacterIdentityValidator(client=_client("hmm"), model="vl")
+        result = validator.validate(_image_bytes(), characters=("Judy Hopps",))
+        assert result.matched is True
+        assert result.verdict == "unknown"
+
+
 class TestArtworkTextValidator:
     """The artwork must not carry words: the image model cannot spell.
 

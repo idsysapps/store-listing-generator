@@ -190,6 +190,31 @@ public class DesignBriefResolver {
             new StylePresetInfo("flat_3d", "Flat 3D")
     );
 
+    private static final java.util.Set<String> SHOP_STYLE_PRESETS = java.util.Set.of(
+            "vintage_screenprint",
+            "seventies_retro",
+            "halftone_comic",
+            "riso_two_color",
+            "hand_inked_woodcut",
+            "kawaii_flat",
+            "art_nouveau",
+            "distressed_band_tee"
+    );
+
+    private static final java.util.Set<String> PERSONAL_EXTRA_PRESETS = java.util.Set.of(
+            "photorealistic",
+            "3d",
+            "2d",
+            "flat_3d"
+    );
+
+    private static boolean isAllowedStylePreset(DesignBrief brief, String stylePreset) {
+        if (SHOP_STYLE_PRESETS.contains(stylePreset)) {
+            return true;
+        }
+        return brief.personalUse && PERSONAL_EXTRA_PRESETS.contains(stylePreset);
+    }
+
     @Query("customBriefStylePresets")
     public List<StylePresetInfo> customBriefStylePresets() throws GraphQLException {
         requireAuthentication();
@@ -223,6 +248,19 @@ public class DesignBriefResolver {
             return null;
         }
 
+        // Unknown style presets must not wipe a good look or queue a render
+        // that cannot succeed (issue #397).
+        if (stylePreset != null && !stylePreset.isBlank()) {
+            String trimmedStyle = stylePreset.trim();
+            if (!isAllowedStylePreset(brief, trimmedStyle)) {
+                return toSummary(brief);
+            }
+            brief.stylePreset = trimmedStyle;
+            // The type follows the look, so the family that was stored is not
+            // the family that will be drawn.
+            brief.fontFamily = null;
+        }
+
         brief.imageKeyRaw = null;
         brief.imageKeyTransparent = null;
         brief.regenerationFeedback = feedback;
@@ -231,12 +269,6 @@ public class DesignBriefResolver {
 
         // The same design in another look is a render away, so the curation
         // can compare them side by side (issue #228).
-        if (stylePreset != null && !stylePreset.isBlank()) {
-            brief.stylePreset = stylePreset;
-            // The type follows the look, so the family that was stored is not
-            // the family that will be drawn.
-            brief.fontFamily = null;
-        }
         if (voice != null && !voice.isBlank()) {
             brief.voice = voice;
             brief.fontFamily = null;

@@ -1292,7 +1292,7 @@ def generate_design_briefs(
                 briefs = retry_briefs
                 evergreen = evergreen_count(kept, seed_themes)
 
-    kept, devotion_dropped = enforce_devotion_cap(kept)
+    kept, devotion_dropped = enforce_devotion_cap(kept, seed_themes=seed_themes)
     if devotion_dropped:
         logger.info(
             "Dropped %d briefs over the devotion cap: %s",
@@ -1328,7 +1328,9 @@ def generate_design_briefs(
         if retry_briefs:
             retry_kept, retry_dropped = enforce_brief_mix(retry_briefs, seed_themes)
             retry_kept, style_dropped = enforce_style_mix(retry_kept)
-            merged, merged_dropped = enforce_devotion_cap(_merge_briefs(kept, retry_kept))
+            merged, merged_dropped = enforce_devotion_cap(
+                _merge_briefs(kept, retry_kept), seed_themes=seed_themes
+            )
             if len(merged) > len(kept):
                 kept = merged
                 dropped = (

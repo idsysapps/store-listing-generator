@@ -30,6 +30,7 @@ from store_listing.orchestration.art_direction import family_for, preset_for, ta
 from store_listing.orchestration.artwork_validation import (
     ArtworkTextValidator,
     ArtworkValidator,
+    CharacterIdentityValidator,
 )
 from store_listing.orchestration.chroma_key import (
     opaque_fraction,
@@ -501,6 +502,7 @@ def generate_images_for_briefs(
     text_validator: TextValidator | None = None,
     artwork_validator: ArtworkValidator | None = None,
     artwork_text_validator: ArtworkTextValidator | None = None,
+    character_identity_validator: CharacterIdentityValidator | None = None,
     hero_validator: StrictTextValidator | None = None,
     product_types: list[str] | None = None,
     brief_rewriter: BriefRewriter | None = None,
@@ -529,6 +531,7 @@ def generate_images_for_briefs(
                 text_validator=text_validator,
                 artwork_validator=artwork_validator,
                 artwork_text_validator=artwork_text_validator,
+                character_identity_validator=character_identity_validator,
                 hero_validator=hero_validator,
                 db_client=db_client,
                 brief_rewriter=brief_rewriter,
@@ -1124,6 +1127,7 @@ def _generate_single_brief(
     db_client: Any,
     artwork_validator: ArtworkValidator | None = None,
     artwork_text_validator: ArtworkTextValidator | None = None,
+    character_identity_validator: CharacterIdentityValidator | None = None,
     hero_validator: StrictTextValidator | None = None,
     candidate_sink: Callable[[Candidate], None] | None = None,
     brief_rewriter: BriefRewriter | None = None,
@@ -1348,7 +1352,7 @@ def _generate_single_brief(
         # (issue #208). A no-text design has no compositor pass, so the same
         # check is inverted: an explicit "no lettering" verdict is the only
         # pass, and lettering is the design failing (issue #258).
-        if artwork_text_validator is not None and not brief.personal_use:
+        if artwork_text_validator is not None:
             if copy_mode == NO_TEXT:
                 no_text = artwork_text_validator.validate_no_text(
                     result.raw_bytes or result.image_bytes,
@@ -1430,6 +1434,38 @@ def _generate_single_brief(
                         "Brief %d: the lettering could not be judged (%s), keeping the image",
                         brief_id,
                         lettering.error or "unknown verdict",
+                    )
+
+        if (
+            character_identity_validator is not None
+            and brief.personal_use
+            and brief.design_subjects
+        ):
+            from store_listing.orchestration.personal_design import specified_characters
+
+            names = specified_characters(brief.design_subjects)
+            if names:
+                identity = character_identity_validator.validate(
+                    result.raw_bytes or result.image_bytes,
+                    characters=names,
+                )
+                if not identity.matched:
+                    artwork_attempts += 1
+                    if artwork_attempts <= max_artwork_retries:
+                        logger.warning(
+                            "Brief %d: the picture was not the named character, retrying",
+                            brief_id,
+                        )
+                        retry_hint = (
+                            f"Draw {', '.join(names)} as that character, "
+                            "not a different character and not a generic substitute."
+                        )
+                        continue
+                    return _needs_attention(
+                        db_client,
+                        brief_id,
+                        "The illustration did not show the named character. "
+                        "Name the character clearly and regenerate.",
                     )
 
         labeled = _apply_label_plates(result, brief)
@@ -1551,6 +1587,7 @@ def _generate_best_candidate(
     db_client: Any,
     artwork_validator: ArtworkValidator | None = None,
     artwork_text_validator: ArtworkTextValidator | None = None,
+    character_identity_validator: CharacterIdentityValidator | None = None,
     hero_validator: StrictTextValidator | None = None,
     brief_rewriter: BriefRewriter | None = None,
     rewritten_brief_ids: set[int] | None = None,
@@ -1607,6 +1644,7 @@ def _generate_best_candidate(
             text_validator=text_validator,
             artwork_validator=artwork_validator,
             artwork_text_validator=artwork_text_validator,
+            character_identity_validator=character_identity_validator,
             hero_validator=hero_validator,
             db_client=db_client,
             brief_rewriter=brief_rewriter,
@@ -1624,6 +1662,7 @@ def _generate_best_candidate(
             text_validator=text_validator,
             artwork_validator=artwork_validator,
             artwork_text_validator=artwork_text_validator,
+            character_identity_validator=character_identity_validator,
             hero_validator=hero_validator,
             db_client=db_client,
             candidate_sink=candidates.append,
@@ -1688,6 +1727,7 @@ def generate_image_for_brief(
     text_validator: TextValidator | None = None,
     artwork_validator: ArtworkValidator | None = None,
     artwork_text_validator: ArtworkTextValidator | None = None,
+    character_identity_validator: CharacterIdentityValidator | None = None,
     hero_validator: StrictTextValidator | None = None,
     brief_rewriter: BriefRewriter | None = None,
     listing_writer: Any | None = None,
@@ -1708,6 +1748,7 @@ def generate_image_for_brief(
             text_validator=text_validator,
             artwork_validator=artwork_validator,
             artwork_text_validator=artwork_text_validator,
+            character_identity_validator=character_identity_validator,
             hero_validator=hero_validator,
             db_client=db_client,
             brief_rewriter=brief_rewriter,
@@ -1718,4 +1759,8 @@ def generate_image_for_brief(
         _listing_writer.reset(writer_token)
     if success:
         return {"status": "success", "brief_id": brief_id}
+    # A specific needs_attention message must not be overwritten (issue #397).
+    refreshed = db_client.get_brief_by_id(brief_id)
+    if refreshed is None or refreshed.get("image_status") != "needs_attention":
+        _needs_attention(db_client, brief_id, error or "Image generation failed")
     return {"status": "error", "brief_id": brief_id, "error": error or "Image generation failed"}
