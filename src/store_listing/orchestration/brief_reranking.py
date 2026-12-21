@@ -9,7 +9,11 @@ from datetime import date
 from typing import Any, Final, Protocol
 
 from store_listing.orchestration.json_response import extract_json_objects, merge_items
-from store_listing.orchestration.llm_client import is_model_missing_error, model_error_message
+from store_listing.orchestration.llm_client import (
+    is_model_missing_error,
+    model_error_message,
+    reasoning_body,
+)
 from store_listing.orchestration.seed_curation import _log_llm_response
 
 logger = logging.getLogger(__name__)
@@ -182,6 +186,7 @@ def rerank_briefs(
             messages=messages,
             temperature=0,
             max_tokens=4096,
+            **reasoning_body(model),
         )
         headers = raw.headers
         response = raw.parse()

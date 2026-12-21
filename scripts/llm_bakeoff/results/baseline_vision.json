@@ -1,0 +1,334 @@
+[
+  {
+    "leg": "vision",
+    "label": "baseline",
+    "model": "qwen_vl_ocr",
+    "passed": 16,
+    "total": 18,
+    "accuracy": 0.8889,
+    "mean_elapsed_s": 8.623,
+    "mean_tok_s": 10.924,
+    "rows": [
+      {
+        "fixture_id": "flat_artwork_no_text",
+        "task": "artwork",
+        "ok": true,
+        "score": {
+          "ok": true,
+          "got": "ARTWORK",
+          "expected": "ARTWORK"
+        },
+        "error": null,
+        "content": "\n\nARTWORK",
+        "elapsed_s": 8.922,
+        "prompt_tokens": 773,
+        "completion_tokens": 96,
+        "tok_s": 10.76,
+        "finish_reason": "stop"
+      },
+      {
+        "fixture_id": "flat_artwork_no_text",
+        "task": "lettering",
+        "ok": true,
+        "score": {
+          "ok": true,
+          "got": "NOTEXT",
+          "expected": "NOTEXT"
+        },
+        "error": null,
+        "content": "\n\nNOTEXT",
+        "elapsed_s": 6.888,
+        "prompt_tokens": 660,
+        "completion_tokens": 76,
+        "tok_s": 11.03,
+        "finish_reason": "stop"
+      },
+      {
+        "fixture_id": "flat_artwork_no_text",
+        "task": "ocr",
+        "ok": true,
+        "score": {
+          "ok": true,
+          "got": "NO_TEXT",
+          "expected": "NO_TEXT"
+        },
+        "error": null,
+        "content": "\n\nNO_TEXT",
+        "elapsed_s": 8.91,
+        "prompt_tokens": 665,
+        "completion_tokens": 99,
+        "tok_s": 11.11,
+        "finish_reason": "stop"
+      },
+      {
+        "fixture_id": "flat_artwork_family_table",
+        "task": "artwork",
+        "ok": true,
+        "score": {
+          "ok": true,
+          "got": "ARTWORK",
+          "expected": "ARTWORK"
+        },
+        "error": null,
+        "content": "\n\nARTWORK",
+        "elapsed_s": 8.148,
+        "prompt_tokens": 773,
+        "completion_tokens": 89,
+        "tok_s": 10.92,
+        "finish_reason": "stop"
+      },
+      {
+        "fixture_id": "flat_artwork_family_table",
+        "task": "lettering",
+        "ok": true,
+        "score": {
+          "ok": true,
+          "got": "TEXT",
+          "expected": "TEXT"
+        },
+        "error": null,
+        "content": "\n\nTEXT",
+        "elapsed_s": 7.017,
+        "prompt_tokens": 660,
+        "completion_tokens": 77,
+        "tok_s": 10.97,
+        "finish_reason": "stop"
+      },
+      {
+        "fixture_id": "flat_artwork_family_table",
+        "task": "ocr",
+        "ok": true,
+        "score": {
+          "ok": true,
+          "got": "FAMILY\nTABLE",
+          "expected_contains": [
+            "FAMILY",
+            "TABLE"
+          ],
+          "missing": []
+        },
+        "error": null,
+        "content": "\n\nFAMILY\nTABLE",
+        "elapsed_s": 6.229,
+        "prompt_tokens": 665,
+        "completion_tokens": 68,
+        "tok_s": 10.92,
+        "finish_reason": "stop"
+      },
+      {
+        "fixture_id": "product_mockup_shirt",
+        "task": "artwork",
+        "ok": false,
+        "score": {
+          "ok": false,
+          "got": "UNKNOWN",
+          "expected": "PRODUCT"
+        },
+        "error": null,
+        "content": "",
+        "elapsed_s": 22.701,
+        "prompt_tokens": 773,
+        "completion_tokens": 256,
+        "tok_s": 11.28,
+        "finish_reason": "length"
+      },
+      {
+        "fixture_id": "product_mockup_shirt",
+        "task": "lettering",
+        "ok": true,
+        "score": {
+          "ok": true,
+          "got": "NOTEXT",
+          "expected": "NOTEXT"
+        },
+        "error": null,
+        "content": "\n\nNOTEXT",
+        "elapsed_s": 9.186,
+        "prompt_tokens": 660,
+        "completion_tokens": 102,
+        "tok_s": 11.1,
+        "finish_reason": "stop"
+      },
+      {
+        "fixture_id": "product_mockup_shirt",
+        "task": "ocr",
+        "ok": true,
+        "score": {
+          "ok": true,
+          "got": "NO_TEXT",
+          "expected": "NO_TEXT"
+        },
+        "error": null,
+        "content": "\n\nNO_TEXT",
+        "elapsed_s": 8.781,
+        "prompt_tokens": 665,
+        "completion_tokens": 97,
+        "tok_s": 11.05,
+        "finish_reason": "stop"
+      },
+      {
+        "fixture_id": "product_mockup_mug",
+        "task": "artwork",
+        "ok": false,
+        "score": {
+          "ok": false,
+          "got": "ARTWORK",
+          "expected": "PRODUCT"
+        },
+        "error": null,
+        "content": "\n\nARTWORK",
+        "elapsed_s": 19.408,
+        "prompt_tokens": 773,
+        "completion_tokens": 219,
+        "tok_s": 11.28,
+        "finish_reason": "stop"
+      },
+      {
+        "fixture_id": "product_mockup_mug",
+        "task": "lettering",
+        "ok": true,
+        "score": {
+          "ok": true,
+          "got": "TEXT",
+          "expected": "TEXT"
+        },
+        "error": null,
+        "content": "\n\nTEXT",
+        "elapsed_s": 5.391,
+        "prompt_tokens": 660,
+        "completion_tokens": 58,
+        "tok_s": 10.76,
+        "finish_reason": "stop"
+      },
+      {
+        "fixture_id": "product_mockup_mug",
+        "task": "ocr",
+        "ok": true,
+        "score": {
+          "ok": true,
+          "got": "DAD",
+          "expected_contains": [
+            "DAD"
+          ],
+          "missing": []
+        },
+        "error": null,
+        "content": "\n\nDAD",
+        "elapsed_s": 4.862,
+        "prompt_tokens": 665,
+        "completion_tokens": 52,
+        "tok_s": 10.69,
+        "finish_reason": "stop"
+      },
+      {
+        "fixture_id": "stylized_groovy",
+        "task": "artwork",
+        "ok": true,
+        "score": {
+          "ok": true,
+          "got": "ARTWORK",
+          "expected": "ARTWORK"
+        },
+        "error": null,
+        "content": "\n\nARTWORK",
+        "elapsed_s": 7.324,
+        "prompt_tokens": 773,
+        "completion_tokens": 79,
+        "tok_s": 10.79,
+        "finish_reason": "stop"
+      },
+      {
+        "fixture_id": "stylized_groovy",
+        "task": "lettering",
+        "ok": true,
+        "score": {
+          "ok": true,
+          "got": "TEXT",
+          "expected": "TEXT"
+        },
+        "error": null,
+        "content": "\n\nTEXT",
+        "elapsed_s": 5.317,
+        "prompt_tokens": 660,
+        "completion_tokens": 57,
+        "tok_s": 10.72,
+        "finish_reason": "stop"
+      },
+      {
+        "fixture_id": "stylized_groovy",
+        "task": "ocr",
+        "ok": true,
+        "score": {
+          "ok": true,
+          "got": "GROOVY",
+          "expected_contains": [
+            "GROOVY"
+          ],
+          "missing": []
+        },
+        "error": null,
+        "content": "\n\nGROOVY",
+        "elapsed_s": 6.608,
+        "prompt_tokens": 665,
+        "completion_tokens": 72,
+        "tok_s": 10.9,
+        "finish_reason": "stop"
+      },
+      {
+        "fixture_id": "flat_artwork_pray_more",
+        "task": "artwork",
+        "ok": true,
+        "score": {
+          "ok": true,
+          "got": "ARTWORK",
+          "expected": "ARTWORK"
+        },
+        "error": null,
+        "content": "\n\nARTWORK",
+        "elapsed_s": 8.261,
+        "prompt_tokens": 773,
+        "completion_tokens": 90,
+        "tok_s": 10.89,
+        "finish_reason": "stop"
+      },
+      {
+        "fixture_id": "flat_artwork_pray_more",
+        "task": "lettering",
+        "ok": true,
+        "score": {
+          "ok": true,
+          "got": "TEXT",
+          "expected": "TEXT"
+        },
+        "error": null,
+        "content": "\n\nTEXT",
+        "elapsed_s": 5.246,
+        "prompt_tokens": 660,
+        "completion_tokens": 56,
+        "tok_s": 10.67,
+        "finish_reason": "stop"
+      },
+      {
+        "fixture_id": "flat_artwork_pray_more",
+        "task": "ocr",
+        "ok": true,
+        "score": {
+          "ok": true,
+          "got": "PRAY MORE",
+          "expected_contains": [
+            "PRAY",
+            "MORE"
+          ],
+          "missing": []
+        },
+        "error": null,
+        "content": "\n\nPRAY MORE",
+        "elapsed_s": 6.023,
+        "prompt_tokens": 665,
+        "completion_tokens": 65,
+        "tok_s": 10.79,
+        "finish_reason": "stop"
+      }
+    ]
+  }
+]

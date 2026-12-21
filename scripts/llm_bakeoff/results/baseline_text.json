@@ -1,0 +1,115 @@
+[
+  {
+    "leg": "text",
+    "label": "baseline",
+    "model": "qwen38_briefs",
+    "passed": 5,
+    "total": 5,
+    "accuracy": 1.0,
+    "mean_elapsed_s": 91.932,
+    "mean_tok_s": 11.702,
+    "rows": [
+      {
+        "fixture_id": "curation_batch",
+        "task": "curation",
+        "ok": true,
+        "score": {
+          "ok": true,
+          "reason": null,
+          "bad_items": [],
+          "scope_hits": [],
+          "action_ok": true,
+          "item_count": 3,
+          "note": "rescored after excluding REJECT reasoning from scope scan"
+        },
+        "error": null,
+        "content_preview": "\n\n{\n  \"evaluations\": [\n    {\n      \"id\": 1,\n      \"action\": \"PROMOTE\",\n      \"reasoning\": \"Wholesome family-life phrase with a clear audience and strong visual potential around brunch, food, and togetherness. Low IP risk and suitable for everyday apparel.\",\n      \"product_tags\": [\"dtf_apparel\"],\n      \"design_style\": \"Cozy retro family illustration with brunch elements such as coffee, pancakes, and a table setting, paired with friendly script or vintage typography.\",\n      \"pivot_to\": null\n    }",
+        "elapsed_s": 67.631,
+        "prompt_tokens": 465,
+        "completion_tokens": 761,
+        "tok_s": 11.25,
+        "finish_reason": "stop"
+      },
+      {
+        "fixture_id": "briefs_batch",
+        "task": "briefs",
+        "ok": true,
+        "score": {
+          "ok": true,
+          "reason": null,
+          "bad_items": [],
+          "scope_hits": [],
+          "action_ok": true,
+          "item_count": 2
+        },
+        "error": null,
+        "content_preview": "\n\n{\n  \"briefs\": [\n    {\n      \"concept\": \"Family Game Night\",\n      \"product_type\": \"dtf_apparel\",\n      \"specific_products\": [\n        \"t-shirt\"\n      ],\n      \"audience\": \"wholesome families looking for casual game-night apparel\",\n      \"visual_style\": \"vintage screenprint with simple line art, muted cream, rust, and navy accents on black\",\n      \"confidence\": 88,\n      \"reasoning\": \"Seed 101 points to a broad family activity; generic game pieces avoid licensed IP and fit ordinary family life.",
+        "elapsed_s": 201.653,
+        "prompt_tokens": 455,
+        "completion_tokens": 2343,
+        "tok_s": 11.62,
+        "finish_reason": "stop"
+      },
+      {
+        "fixture_id": "copy_review_batch",
+        "task": "copy_review",
+        "ok": true,
+        "score": {
+          "ok": true,
+          "reason": null,
+          "bad_items": [],
+          "scope_hits": [],
+          "action_ok": true,
+          "item_count": 2
+        },
+        "error": null,
+        "content_preview": "\n\n{\n  \"reviews\": [\n    {\n      \"confidence\": 0.92,\n      \"index\": 1,\n      \"overall\": \"keep\",\n      \"headline\": {\n        \"action\": \"keep\",\n        \"text\": null\n      },\n      \"tagline\": {\n        \"action\": \"keep\",\n        \"text\": null\n      },\n      \"reason\": \"Wholesome family game-night theme; the headline and tagline are clear, playful, and appropriate for the store.\"\n    },\n    {\n      \"confidence\": 0.95,\n      \"index\": 2,\n      \"overall\": \"reject\",\n      \"headline\": {\n        \"action\": \"dro",
+        "elapsed_s": 126.288,
+        "prompt_tokens": 424,
+        "completion_tokens": 1505,
+        "tok_s": 11.92,
+        "finish_reason": "stop"
+      },
+      {
+        "fixture_id": "listing_copy_batch",
+        "task": "listing_copy",
+        "ok": true,
+        "score": {
+          "ok": true,
+          "reason": null,
+          "bad_items": [],
+          "scope_hits": [],
+          "action_ok": true,
+          "item_count": 1
+        },
+        "error": null,
+        "content_preview": "\n\n{\n  \"listings\": [\n    {\n      \"index\": 1,\n      \"description\": \"BRUNCH CREW is a simple, everyday tee for parents who turn Sunday mornings into a family tradition. It\u2019s for the people who set the table, pour the coffee, and keep the conversation going while everyone gathers around pancakes, fruit, and easy laughter. Wear it while hosting, serving, or just being part of the crew that makes the weekend feel warm, unhurried, and full of good food.\"\n    }\n  ]\n}",
+        "elapsed_s": 36.056,
+        "prompt_tokens": 300,
+        "completion_tokens": 427,
+        "tok_s": 11.84,
+        "finish_reason": "stop"
+      },
+      {
+        "fixture_id": "pricing_batch",
+        "task": "pricing",
+        "ok": true,
+        "score": {
+          "ok": true,
+          "reason": null,
+          "bad_items": [],
+          "scope_hits": [],
+          "action_ok": true,
+          "item_count": 2
+        },
+        "error": null,
+        "content_preview": "\n\n{\n  \"positionings\": [\n    {\n      \"index\": 1,\n      \"positioning\": \"premium\",\n      \"reason\": \"Confidence is 78, which allows any positioning, and the broad family appeal supports a premium price point.\"\n    },\n    {\n      \"index\": 2,\n      \"positioning\": \"budget\",\n      \"reason\": \"Confidence is below 40, so only budget positioning is allowed.\"\n    }\n  ]\n}",
+        "elapsed_s": 28.034,
+        "prompt_tokens": 210,
+        "completion_tokens": 333,
+        "tok_s": 11.88,
+        "finish_reason": "stop"
+      }
+    ]
+  }
+]

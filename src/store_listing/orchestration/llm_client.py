@@ -36,11 +36,13 @@ def reasoning_body(model: str) -> dict[str, Any]:
 
     Qwen3 thinks before it answers, and the thinking comes out of the same
     token budget as the answer: a brief that is JSON gets a few hundred
-    tokens of answer and is cut in the middle (issue #232). A JSON answer
-    needs no thinking, so the thinking is turned off for the models that do
-    it. The other models are left alone, because the field is not theirs.
+    tokens of answer and is cut in the middle (issue #232). Nemotron Lightning
+    does the same unless thinking is turned off. A JSON answer needs no
+    thinking, so the thinking is turned off for the models that do it. The
+    other models are left alone, because the field is not theirs.
     """
-    if "qwen" not in model.lower():
+    lowered = model.lower()
+    if "qwen" not in lowered and "nemotron" not in lowered:
         return {}
     return {"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
 

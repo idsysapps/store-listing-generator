@@ -24,19 +24,18 @@ from typing import Any
 PORT = 9000
 
 MODEL_ROUTES: dict[str, str] = {
-    # One vLLM serves both names: the 27B writes the briefs and judges the
-    # artwork. Keeping both aliases means the app and Helm values do not
-    # change.
-    "qwen38_briefs": "http://localhost:8003",
-    # Vision model used to verify the text rendered into a generated image.
+    # Text: Nemotron 3.5 Lightning on :8002 (served as qwen38_briefs).
+    "qwen38_briefs": "http://localhost:8002",
+    # Vision: Nemotron Nano VL 8B on :8003 (served as qwen_vl_ocr).
+    # Keeping both aliases means the app and Helm values do not change.
     "qwen_vl_ocr": "http://localhost:8003",
 }
 
 DEFAULT_MODEL = "qwen38_briefs"
 MAX_COMPLETION_TOKENS = 16384
-# The 27B generates at about 12 tokens/s, so a full 8K answer takes ~12
-# minutes. The old 300s backend deadline cut every curation and brief call
-# off in the middle, and the OpenAI SDK then retried it twice (issue #286).
+# Lightning is much faster than the old 27B (~40 tok/s vs ~12), but long
+# brief batches can still take minutes. Keep the generous deadline so a
+# slow day does not cut curation mid-answer (issue #286).
 BACKEND_TIMEOUT = 900
 
 
@@ -44,6 +43,24 @@ def _clamp_tokens(body: dict) -> dict:
     for key in ("max_completion_tokens", "max_tokens"):
         if isinstance(body.get(key), int) and body[key] > MAX_COMPLETION_TOKENS:
             body[key] = MAX_COMPLETION_TOKENS
+    return body
+
+
+def _disable_thinking(body: dict) -> dict:
+    """Turn off chain-of-thought for the text model.
+
+    Lightning (and Qwen before it) spends the completion budget on thinking
+    unless chat_template_kwargs.enable_thinking is false. The app also sets
+    this, but curation/rerank paths historically did not; forcing it here
+    keeps JSON jobs safe regardless of which worker image is live.
+    """
+    if body.get("model", DEFAULT_MODEL) != "qwen38_briefs":
+        return body
+    kwargs = body.get("chat_template_kwargs")
+    if not isinstance(kwargs, dict):
+        kwargs = {}
+    kwargs["enable_thinking"] = False
+    body["chat_template_kwargs"] = kwargs
     return body
 
 
@@ -91,14 +108,14 @@ class Handler(BaseHTTPRequestHandler):
             self._proxy_get()
 
     def do_POST(self) -> None:
-        body = _clamp_tokens(self._read_body())
+        body = _disable_thinking(_clamp_tokens(self._read_body()))
         if "/responses" in self.path:
             model = body.get("model", DEFAULT_MODEL)
             backend = MODEL_ROUTES.get(model)
             if not backend:
                 self._json(400, {"error": {"message": f"Unknown model: {model}"}})
                 return
-            chat_body = self._responses_to_chat(body)
+            chat_body = _disable_thinking(self._responses_to_chat(body))
             is_streaming = chat_body.get("stream", False)
             log(f"POST /v1/responses → /v1/chat/completions model={model} stream={is_streaming}")
             if is_streaming:

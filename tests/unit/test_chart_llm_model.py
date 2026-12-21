@@ -63,3 +63,11 @@ def test_the_production_values_point_at_a_model_the_proxy_serves() -> None:
         assert model in served, (
             f"{key} is {model!r}, which the DGX proxy does not serve; it serves {sorted(served)}"
         )
+
+
+def test_the_proxy_splits_briefs_and_vision_onto_separate_backends() -> None:
+    source = PROXY_PY.read_text()
+    routes = dict(re.findall(r'"(?P<name>[\w.\-:]+)":\s*"(?P<url>http://localhost:\d+)"', source))
+    assert routes.get("qwen38_briefs") == "http://localhost:8002"
+    assert routes.get("qwen_vl_ocr") == "http://localhost:8003"
+    assert routes["qwen38_briefs"] != routes["qwen_vl_ocr"]
