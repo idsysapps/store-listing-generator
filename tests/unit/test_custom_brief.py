@@ -1274,3 +1274,21 @@ class TestLiteralCustomWords:
         assert "Magic Kingdom" not in result["error"]
         assert "Disney" not in result["error"]
         _assert_abandoned(db)
+
+
+class TestUnwrappedCustomBriefJson:
+    def test_accepts_top_level_brief_without_wrapper(self) -> None:
+        from store_listing.orchestration.custom_brief import read_custom_brief
+
+        payload = json.dumps(
+            {
+                "concept": "Family castle fireworks",
+                "product_type": "dtf_apparel",
+                "confidence": 85,
+                "scene_description": "flat retro castle silhouette with starburst fireworks",
+            }
+        )
+        brief, reason = read_custom_brief(payload, personal_use=True)
+        assert reason is None
+        assert brief is not None
+        assert brief.concept == "Family castle fireworks"
