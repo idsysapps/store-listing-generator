@@ -659,3 +659,19 @@ class TestFeatureFlag:
     def test_can_be_switched_off(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("LLM_COPY_REVIEW", "false")
         assert copy_review_enabled() is False
+
+
+class TestIncompleteHeadline:
+    def test_flags_dangling_endings(self) -> None:
+        from store_listing.orchestration.copy_review import is_incomplete_headline
+
+        assert is_incomplete_headline("Home Is Where") is True
+        assert is_incomplete_headline("Built For") is True
+
+    def test_accepts_complete_headlines(self) -> None:
+        from store_listing.orchestration.copy_review import is_incomplete_headline
+
+        assert is_incomplete_headline("HOME SWEET HOME") is False
+        assert is_incomplete_headline("BUILT TO LAST") is False
+        assert is_incomplete_headline("Home Is Where The Heart Is") is False
+        assert is_incomplete_headline("COFFEE") is False

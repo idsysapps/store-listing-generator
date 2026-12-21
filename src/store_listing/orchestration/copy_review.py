@@ -81,6 +81,9 @@ DESIGN PRINCIPLES
 - A headline must work as the main line a person wears. A headline that only
   names what the picture shows — the object, the setting — describes the
   picture; it is a caption, not a line.
+- A headline must be a complete, self-contained thought — never a truncated
+  fragment or clause ending in a dangling word ("Home Is Where", "Built For",
+  "Made Of"). REWRITE or DROP an incomplete headline.
 - A kicker sets up the hero; it must not repeat it.
 - A tagline is optional on an ordinary caption. When the design already stands
   alone, DROP is the best answer. Only keep or rewrite a tagline when it adds
@@ -170,6 +173,41 @@ Judge the current candidate as a final line. You may still KEEP or DROP a
 block. Do not rewrite it again: a line that still needs another rewrite is a
 line that should be dropped (or a brief that should be REJECTed when the
 headline is the problem)."""
+
+
+_DANGLING_HEADLINE_ENDINGS = frozenset(
+    {
+        "where",
+        "when",
+        "which",
+        "that",
+        "who",
+        "of",
+        "to",
+        "for",
+        "with",
+        "from",
+        "into",
+        "onto",
+        "and",
+        "or",
+        "but",
+        "the",
+        "a",
+        "an",
+    }
+)
+
+
+def is_incomplete_headline(headline: str | None) -> bool:
+    """Whether a headline ends in a dangling word that leaves the thought incomplete."""
+    if not headline or not headline.strip():
+        return False
+    words = [w.strip(".,!?;:\"'()-") for w in headline.strip().split()]
+    words = [w.lower() for w in words if w]
+    if len(words) < 2:
+        return False
+    return words[-1] in _DANGLING_HEADLINE_ENDINGS
 
 
 def copy_review_enabled() -> bool:

@@ -345,3 +345,8 @@ class TestArtworkClassificationPrompt:
 
         assert "isolated icons" in ARTWORK_CLASSIFICATION_PROMPT
         assert "physical sticker sheet" in ARTWORK_CLASSIFICATION_PROMPT
+
+    def test_embedded_garment_in_illustration_is_classified_as_product(self) -> None:
+        from store_listing.orchestration.artwork_validation import ARTWORK_CLASSIFICATION_PROMPT
+
+        assert "in the middle of or surrounded by an illustration" in ARTWORK_CLASSIFICATION_PROMPT

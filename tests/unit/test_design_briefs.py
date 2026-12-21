@@ -2911,3 +2911,44 @@ class TestSceneAndLabelPlateGuards:
         result = parse_brief_response(response)
         assert len(result) == 1
         assert len(result[0].label_plates) == 1
+
+    def test_typography_only_scene_is_screened_out(self) -> None:
+        from store_listing.orchestration.design_briefs import screen_scene
+
+        reason = screen_scene("college arch layout with typography, no illustrative scene")
+        assert reason is not None
+        assert "typography-only" in reason
+
+    def test_text_only_brief_with_incomplete_headline_is_skipped(self) -> None:
+        response = json.dumps(
+            {
+                "briefs": [
+                    {
+                        "concept": "Home slogan",
+                        "product_type": "dtf_apparel",
+                        "confidence": 80,
+                        "source_seed_ids": [1],
+                        "layout_type": "text_only",
+                        "headline_text": "Home Is Where",
+                    }
+                ]
+            }
+        )
+        assert parse_brief_response(response) == []
+
+    def test_visual_concept_cannot_be_text_only_without_scene(self) -> None:
+        response = json.dumps(
+            {
+                "briefs": [
+                    {
+                        "concept": "Office desk with tiny home scene miniature on top",
+                        "product_type": "dtf_apparel",
+                        "confidence": 80,
+                        "source_seed_ids": [1],
+                        "layout_type": "text_only",
+                        "headline_text": "HOME SWEET DESK",
+                    }
+                ]
+            }
+        )
+        assert parse_brief_response(response) == []
