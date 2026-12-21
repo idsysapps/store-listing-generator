@@ -589,6 +589,14 @@ def screen_scene(scene: str | None, concept: str | None = None) -> str | None:
             return f"the scene describes a product context: '{phrase}'"
     if _positive_mention(text, "dictionary entry"):
         return "the scene describes a dictionary entry text layout instead of a flat graphic"
+    for phrase in (
+        "no illustrative scene",
+        "layout with typography",
+        "typography only",
+        "text-only layout",
+    ):
+        if phrase in text:
+            return f"the scene describes a typography-only layout: '{phrase}'"
     for noun in _PRODUCT_NOUNS:
         if _positive_mention(text, noun):
             return f"the scene names the product '{noun}'"
@@ -883,9 +891,24 @@ def _brief_from(
         return None
 
     if layout_type == "text_only":
+        from store_listing.orchestration.copy_review import is_incomplete_headline
+
         headline_text = headline_for_text_only(concept, headline_text)
         if headline_text is None:
             logger.warning("Skipping brief %r: a text_only design needs a headline", concept)
+            return None
+        if is_incomplete_headline(headline_text):
+            logger.warning(
+                "Skipping brief %r: text_only headline %r is an incomplete thought",
+                concept,
+                headline_text,
+            )
+            return None
+        if not scene_description and _concept_needs_artwork(concept):
+            logger.warning(
+                "Skipping brief %r: visual concept cannot be text_only without a scene",
+                concept,
+            )
             return None
 
     voice = normalise_voice(b.get("voice") if isinstance(b.get("voice"), str) else None)
@@ -977,6 +1000,19 @@ def _scene_supports_label_plates(scene: str | None) -> bool:
     if not scene:
         return False
     return bool(_LABEL_PLATE_SCENE_RE.search(scene))
+
+
+_VISUAL_CONCEPT_RE = re.compile(
+    r"\b(?:scene|miniature|illustration|drawing|sketch|silhouette|landscape|horizon)\b",
+    re.IGNORECASE,
+)
+
+
+def _concept_needs_artwork(concept: str | None) -> bool:
+    """Whether the concept explicitly describes a visual scene that cannot be text_only."""
+    if not concept:
+        return False
+    return bool(_VISUAL_CONCEPT_RE.search(concept))
 
 
 def _usable_materials(
