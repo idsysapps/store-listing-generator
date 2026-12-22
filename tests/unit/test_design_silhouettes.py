@@ -944,3 +944,32 @@ class TestTypeOnlyUpload:
         assert np.all(uploaded[clear][:, :3] == 0)
         ink = uploaded[:, :, 3] > 16
         assert not np.array_equal(uploaded[ink][:, :3], plain[ink][:, :3])
+
+
+class TestVintageStackTextOnlyGuards:
+    def test_visual_concept_is_not_stripped_to_text_only(self) -> None:
+        brief = _brief(
+            "scale: tiny tea cup the size of a cathedral with a gardener at the rim",
+            headline_text="Sip Your World",
+            tagline_text=None,
+            kicker_text=None,
+            scene_description="a tiny teacup the size of a cathedral with a gardener",
+        )
+        locked = apply_silhouette(brief, "vintage_stack")
+        assert locked.layout_type != "text_only"
+        assert locked.scene_description is not None
+
+    def test_bare_two_word_headline_is_not_stripped_to_text_only(self) -> None:
+        brief = _brief(
+            "garden humor for the everyday grower",
+            headline_text="Plant Parent",
+            tagline_text=None,
+            kicker_text=None,
+            stacked_kicker=None,
+            subtitle_text=None,
+            footer_text=None,
+            scene_description="potted monstera plant with gardening trowel",
+        )
+        locked = apply_silhouette(brief, "vintage_stack")
+        assert locked.layout_type != "text_only"
+        assert locked.scene_description is not None
