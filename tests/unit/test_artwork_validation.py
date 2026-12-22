@@ -350,3 +350,8 @@ class TestArtworkClassificationPrompt:
         from store_listing.orchestration.artwork_validation import ARTWORK_CLASSIFICATION_PROMPT
 
         assert "in the middle of or surrounded by an illustration" in ARTWORK_CLASSIFICATION_PROMPT
+
+    def test_shirt_shaped_wreath_is_classified_as_product(self) -> None:
+        from store_listing.orchestration.artwork_validation import ARTWORK_CLASSIFICATION_PROMPT
+
+        assert "arranged in the outline or shape of a shirt" in ARTWORK_CLASSIFICATION_PROMPT

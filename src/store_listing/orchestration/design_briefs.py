@@ -886,6 +886,21 @@ def _brief_from(
             if rejections is not None:
                 rejections.append(f"{scene_reason} (scene: {scene_description!r})")
             return None
+        if (
+            b.get("copy_mode") == NO_TEXT
+            and isinstance(concept, str)
+            and not _scene_matches_concept(concept, scene_description)
+        ):
+            logger.warning(
+                "Skipping brief %r: scene_description drifted from concept (%r)",
+                concept,
+                scene_description,
+            )
+            if rejections is not None:
+                rejections.append(
+                    f"the scene does not depict the concept subject (scene: {scene_description!r})"
+                )
+            return None
     elif b.get("copy_mode") == NO_TEXT:
         logger.warning("Skipping brief %r: no_text brief missing scene_description", concept)
         return None
@@ -1003,7 +1018,7 @@ def _scene_supports_label_plates(scene: str | None) -> bool:
 
 
 _VISUAL_CONCEPT_RE = re.compile(
-    r"\b(?:scene|miniature|illustration|drawing|sketch|silhouette|landscape|horizon)\b",
+    r"(?:^|\b)(?:scale:|tiny|miniature|wreath|scene|illustration|drawing|sketch|silhouette|landscape|horizon)\b",
     re.IGNORECASE,
 )
 
@@ -1013,6 +1028,74 @@ def _concept_needs_artwork(concept: str | None) -> bool:
     if not concept:
         return False
     return bool(_VISUAL_CONCEPT_RE.search(concept))
+
+
+_CONCEPT_ALIGNMENT_STOPWORDS = frozenset(
+    {
+        "about",
+        "after",
+        "arch",
+        "badge",
+        "classic",
+        "collection",
+        "crest",
+        "cute",
+        "design",
+        "emblem",
+        "everyday",
+        "flat",
+        "from",
+        "funny",
+        "graphic",
+        "humor",
+        "icon",
+        "icons",
+        "idea",
+        "into",
+        "life",
+        "minimal",
+        "modern",
+        "ordinary",
+        "pattern",
+        "pride",
+        "quote",
+        "retro",
+        "scale",
+        "scene",
+        "shirt",
+        "simple",
+        "stack",
+        "style",
+        "that",
+        "theme",
+        "this",
+        "tiny",
+        "vintage",
+        "vibe",
+        "vibes",
+        "with",
+        "word",
+        "words",
+        "wreath",
+    }
+)
+
+
+def _scene_matches_concept(concept: str, scene: str) -> bool:
+    """Whether scene_description retains at least one core subject word from concept."""
+    words = [
+        w.lower()
+        for w in re.findall(r"[A-Za-z]{4,}", concept)
+        if w.lower() not in _CONCEPT_ALIGNMENT_STOPWORDS
+    ]
+    if len(words) < 3:
+        return True
+    scene_lower = scene.lower()
+    for word in words:
+        stem = word[:4] if len(word) > 4 else word
+        if stem in scene_lower:
+            return True
+    return False
 
 
 def _usable_materials(

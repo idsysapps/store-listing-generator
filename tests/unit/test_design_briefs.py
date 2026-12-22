@@ -2952,3 +2952,38 @@ class TestSceneAndLabelPlateGuards:
             }
         )
         assert parse_brief_response(response) == []
+
+    def test_no_text_brief_with_drifted_scene_is_skipped(self) -> None:
+        response = json.dumps(
+            {
+                "briefs": [
+                    {
+                        "concept": "pets waiting by the door",
+                        "product_type": "dtf_apparel",
+                        "confidence": 80,
+                        "source_seed_ids": [1],
+                        "copy_mode": "no_text",
+                        "scene_description": "dry kibble pieces scattered on a kitchen floor",
+                    }
+                ]
+            }
+        )
+        assert parse_brief_response(response) == []
+
+    def test_no_text_brief_with_aligned_scene_is_kept(self) -> None:
+        response = json.dumps(
+            {
+                "briefs": [
+                    {
+                        "concept": "pets waiting by the door",
+                        "product_type": "dtf_apparel",
+                        "confidence": 80,
+                        "source_seed_ids": [1],
+                        "copy_mode": "no_text",
+                        "scene_description": "two sleepy pets sitting by the front door",
+                    }
+                ]
+            }
+        )
+        result = parse_brief_response(response)
+        assert len(result) == 1

@@ -789,22 +789,36 @@ def apply_silhouette(brief: Any, silhouette_id: str) -> Any:
         kicker = None
         subtitle = None
         footer = None
-    elif spec.layout_type == "text_only" and not any((headline, tagline, kicker, subtitle, footer)):
-        # A stack with no lines has nothing to print. The concept is the picture.
+    elif spec.layout_type == "text_only" and not _can_be_text_only(
+        brief, headline, tagline, kicker, subtitle, footer
+    ):
+        # A visual concept or a bare 1-2 word label with a scene should not be
+        # stripped to text_only with no artwork (briefs #584, #574).
+        has_lines = any((headline, tagline, kicker, subtitle, footer))
+        written = getattr(brief, "scene_description", None)
         idea = getattr(brief, "concept", None)
-        if isinstance(idea, str) and idea.strip():
+        fallback_scene = (
+            idea.strip()
+            if not has_lines and isinstance(idea, str) and idea.strip()
+            else (
+                written.strip()
+                if isinstance(written, str) and written.strip()
+                else (idea.strip() if isinstance(idea, str) and idea.strip() else None)
+            )
+        )
+        if fallback_scene:
             locked = replace(
                 brief,
                 silhouette=None,
-                copy_mode=NO_TEXT,
-                layout_type="full_bleed",
-                headline_text=None,
-                tagline_text=None,
-                kicker_text=None,
-                subtitle_text=None,
-                footer_text=None,
+                copy_mode=spec.copy_mode if has_lines else NO_TEXT,
+                layout_type="emblem" if has_lines else "full_bleed",
+                headline_text=headline if has_lines else None,
+                tagline_text=tagline if has_lines else None,
+                kicker_text=kicker if has_lines else None,
+                subtitle_text=subtitle if has_lines else None,
+                footer_text=footer if has_lines else None,
                 stacked_kicker=None,
-                scene_description=idea.strip(),
+                scene_description=fallback_scene,
                 text_plan=None,
             )
             return replace(locked, visual_style=rendered_visual_style(locked))
@@ -839,6 +853,33 @@ def apply_silhouette(brief: Any, silhouette_id: str) -> Any:
         text_plan=None,
     )
     return replace(locked, visual_style=rendered_visual_style(locked))
+
+
+_VISUAL_CONCEPT_RE = re.compile(
+    r"(?:^|\b)(?:scale:|tiny|miniature|wreath|scene|illustration|drawing|sketch|silhouette|landscape|horizon)\b",
+    re.IGNORECASE,
+)
+
+
+def _can_be_text_only(
+    brief: Any,
+    headline: str | None,
+    tagline: str | None,
+    kicker: str | None,
+    subtitle: str | None,
+    footer: str | None,
+) -> bool:
+    """Whether a brief has enough typographic substance (and no visual concept) for text_only."""
+    concept = getattr(brief, "concept", None)
+    if isinstance(concept, str) and _VISUAL_CONCEPT_RE.search(concept):
+        return False
+    blocks = [b.strip() for b in (headline, tagline, kicker, subtitle, footer) if b and b.strip()]
+    if not blocks:
+        return False
+    if len(blocks) >= 2:
+        return True
+    written = getattr(brief, "scene_description", None)
+    return not (isinstance(written, str) and written.strip() and len(blocks[0].split()) <= 2)
 
 
 def assign_batch_silhouettes(
