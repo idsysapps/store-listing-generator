@@ -166,6 +166,7 @@ _EVENT_TOKENS: Final[dict[str, tuple[str, ...]]] = {
     "graduation": ("graduation", "graduate"),
     "all_saints": ("all saints", "patron saint"),
     "guadalupe": ("guadalupe",),
+    "new_years_eve": ("new years eve", "new year", "happy new year"),
 }
 
 # The starter seeds are evergreen by definition, so they never carry a theme

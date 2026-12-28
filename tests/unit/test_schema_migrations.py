@@ -52,6 +52,21 @@ class TestBaselineSchema:
     def test_design_briefs_carry_image_status(self) -> None:
         assert "image_status VARCHAR(30)" in _baseline()
 
+    def test_guiding_trends_revision_creates_the_live_rank_table(self) -> None:
+        revision = (
+            REPO_ROOT
+            / "src"
+            / "store_listing"
+            / "db"
+            / "alembic"
+            / "versions"
+            / "0002_guiding_trends.py"
+        )
+        text = revision.read_text()
+        assert "CREATE TABLE guiding_trends" in text
+        assert "rank_score" in text
+        assert "retired_at" in text
+
     def test_fabrication_materials_store_product_types_as_an_array(self) -> None:
         start = _baseline().index("CREATE TABLE fabrication_materials (")
         end = _baseline().index(");", start)

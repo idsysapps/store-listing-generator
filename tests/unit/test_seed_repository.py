@@ -116,7 +116,10 @@ def test_upsert_seed_candidate_returns_id() -> None:
         )
 
     assert result == 7
-    assert "ON CONFLICT (query)" in cursor.executed_params[0][0]
+    assert any(
+        "seed_candidates" in sql and "ON CONFLICT (query)" in sql
+        for sql, _ in cursor.executed_params
+    )
 
 
 def test_upsert_seed_candidate_returns_existing_when_conflict_locked() -> None:
@@ -133,8 +136,9 @@ def test_upsert_seed_candidate_returns_existing_when_conflict_locked() -> None:
             promotion_score=50,
         )
 
+    candidate_sql = [sql for sql, _ in cursor.executed_params if "seed_candidates" in sql]
     assert result is None
-    assert len(cursor.executed_params) == 2  # insert then fallback select
+    assert len(candidate_sql) == 2  # insert then fallback select
 
 
 def test_list_pending_candidates_returns_seed_candidates() -> None:
@@ -232,8 +236,27 @@ def test_insert_active_seed_returns_id() -> None:
 
     assert result == 3
     sql, params = cursor.executed_params[0]
-    assert "ON CONFLICT (query) DO NOTHING" in sql
+    assert "ON CONFLICT (query)" in sql
     assert params == ("running", 100, 9, "trend", None, None)
+
+
+def test_insert_active_seed_reactivates_an_archived_calendar_seed() -> None:
+    cursor = FakeCursor()
+    cursor.fetchone_value = (12,)
+    with connected_db(cursor) as (db, _conn):
+        result = db.insert_active_seed(
+            query="new years eve shirt",
+            promotion_score=0,
+            candidate_id=None,
+            origin="calendar",
+            theme="new_years_eve",
+            seasonal_window_end=date(2026, 12, 31),
+        )
+
+    sql, _params = cursor.executed_params[0]
+    assert result == 12
+    assert "archived_at = NULL" in sql
+    assert "calendar" in sql
 
 
 def test_insert_active_seed_stays_where_the_seed_came_from() -> None:

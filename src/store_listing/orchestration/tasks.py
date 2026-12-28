@@ -20,6 +20,10 @@ from store_listing.ingest.trends import (
 )
 from store_listing.ingest.trends.apify_budget import format_all_in, format_budget
 from store_listing.orchestration import celery_redis_url
+from store_listing.orchestration.guiding_trends import (
+    backfill_guiding_trends,
+    ensure_guiding_trends_backfilled,
+)
 from store_listing.orchestration.product_scope import enabled_product_types
 from store_listing.orchestration.promotion import (
     ORIGIN_DISCOVERY,
@@ -270,6 +274,10 @@ celery_app.conf.beat_schedule = {
         "task": "store_listing.orchestration.tasks.fetch_discovery_trends",
         "schedule": crontab(hour="*/6", minute=45),
     },
+    "guiding-trend-backfill": {
+        "task": "store_listing.orchestration.tasks.backfill_guiding_trends_task",
+        "schedule": crontab(hour=5, minute=50),
+    },
 }
 
 if _tiktok_enabled():
@@ -334,9 +342,40 @@ def _active_seed_keywords(db_client: DatabaseClient) -> list[str]:
     """The seeds the harvesters expand.
 
     A discovery is left out: it was found without a seed to start from, so
-    expanding it again is the pool talking to itself (issue #201).
+    expanding it again is the pool talking to itself (issue #201). Live
+    guiding trends are added so a still-hot phrase keeps producing related
+    social and search results.
     """
-    return [seed.query for seed in db_client.list_active_seeds() if seed.origin != ORIGIN_DISCOVERY]
+    _maybe_backfill_guiding_trends(db_client)
+    keywords = [
+        seed.query for seed in db_client.list_active_seeds() if seed.origin != ORIGIN_DISCOVERY
+    ]
+    loader = getattr(db_client, "list_top_guiding_trends", None)
+    raw = loader() if callable(loader) else []
+    if isinstance(raw, list):
+        for trend in raw:
+            query = trend.get("query") if isinstance(trend, dict) else None
+            if isinstance(query, str) and query and query not in keywords:
+                keywords.append(query)
+    return keywords
+
+
+def _maybe_backfill_guiding_trends(db_client: DatabaseClient) -> None:
+    """Fill an empty guiding list from harvest rows already stored."""
+    try:
+        ensure_guiding_trends_backfilled(db_client)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Guiding-trend backfill skipped: %s", exc)
+
+
+def _decay_guiding_trends(db_client: DatabaseClient) -> None:
+    decay = getattr(db_client, "decay_and_retire_guiding_trends", None)
+    if not callable(decay):
+        return
+    try:
+        decay()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Guiding-trend decay skipped: %s", exc)
 
 
 def _harvest_status(results_count: int, failed_seeds: list[str], seeds: list[str]) -> dict:
@@ -374,6 +413,7 @@ def fetch_daily_trends() -> dict:
 
     request = TrendHarvestRequest(seed_keywords=_active_seed_keywords(db_client) or STARTER_SEEDS)
     results, failed_seeds = trends_client.harvest_and_store(request)
+    _decay_guiding_trends(db_client)
 
     return _harvest_status(len(results), failed_seeds, request.seed_keywords)
 
@@ -386,6 +426,7 @@ def fetch_trends_manual(seeds: list[str] | None = None) -> dict:
 
     request = TrendHarvestRequest(seed_keywords=seeds or ["funny t-shirt", "hoodie", "gift"])
     results, failed_seeds = trends_client.harvest_and_store(request)
+    _decay_guiding_trends(db_client)
 
     return _harvest_status(len(results), failed_seeds, request.seed_keywords)
 
@@ -398,6 +439,7 @@ def fetch_tiktok_trends() -> dict:
     db_client = DatabaseClient()
     request = TrendHarvestRequest(seed_keywords=_active_seed_keywords(db_client) or STARTER_SEEDS)
     results, failed = TikTokClient(db_client=db_client).harvest_and_store(request)
+    _decay_guiding_trends(db_client)
     return _bulk_status(len(results), failed, request.seed_keywords)
 
 
@@ -409,6 +451,7 @@ def fetch_pinterest_trends() -> dict:
     db_client = DatabaseClient()
     request = TrendHarvestRequest(seed_keywords=_active_seed_keywords(db_client) or STARTER_SEEDS)
     results, failed = PinterestClient(db_client=db_client).harvest_and_store(request)
+    _decay_guiding_trends(db_client)
     return _bulk_status(len(results), failed, request.seed_keywords)
 
 
@@ -418,6 +461,7 @@ def fetch_marketplace_suggestions() -> dict:
     db_client = DatabaseClient()
     request = TrendHarvestRequest(seed_keywords=_active_seed_keywords(db_client) or STARTER_SEEDS)
     results, failed_sources = AutocompleteHarvester(db_client=db_client).harvest_and_store(request)
+    _decay_guiding_trends(db_client)
     _record_marketplace_health(results, failed_sources, request.seed_keywords)
     return _bulk_status(len(results), failed_sources, request.seed_keywords)
 
@@ -450,6 +494,7 @@ def fetch_x_trends() -> dict:
     db_client = DatabaseClient()
     request = TrendHarvestRequest(seed_keywords=_active_seed_keywords(db_client) or STARTER_SEEDS)
     results, failed = XClient(db_client=db_client).harvest_and_store(request)
+    _decay_guiding_trends(db_client)
     return _bulk_status(len(results), failed, request.seed_keywords)
 
 
@@ -460,6 +505,7 @@ def fetch_reddit_trends() -> dict:
     db_client = DatabaseClient()
     request = TrendHarvestRequest(seed_keywords=_active_seed_keywords(db_client) or STARTER_SEEDS)
     results, failed = RedditClient(db_client=db_client).harvest_and_store(request)
+    _decay_guiding_trends(db_client)
     return _bulk_status(len(results), failed, request.seed_keywords)
 
 
@@ -470,6 +516,7 @@ def fetch_youtube_trends() -> dict:
     db_client = DatabaseClient()
     request = TrendHarvestRequest(seed_keywords=_active_seed_keywords(db_client) or STARTER_SEEDS)
     results, failed = YouTubeClient(db_client=db_client).harvest_and_store(request)
+    _decay_guiding_trends(db_client)
     return _bulk_status(len(results), failed, request.seed_keywords)
 
 
@@ -481,6 +528,7 @@ def fetch_instagram_trends() -> dict:
     db_client = DatabaseClient()
     request = TrendHarvestRequest(seed_keywords=_active_seed_keywords(db_client) or STARTER_SEEDS)
     results, failed = InstagramClient(db_client=db_client).harvest_and_store(request)
+    _decay_guiding_trends(db_client)
     return _bulk_status(len(results), failed, request.seed_keywords)
 
 
@@ -539,11 +587,13 @@ def fetch_discovery_trends() -> dict:
         today.toordinal(),
         discovery_categories_per_run(),
     )
+    db_client = DatabaseClient()
     harvester = DiscoveryHarvester(
-        db_client=DatabaseClient(),
+        db_client=db_client,
         amazon=AmazonSuggestionClient(),
     )
     results, failed = harvester.harvest_and_store(DiscoveryRequest(categories=categories))
+    _decay_guiding_trends(db_client)
 
     return {
         "status": "failed" if failed and not results else ("partial" if failed else "success"),
@@ -551,6 +601,16 @@ def fetch_discovery_trends() -> dict:
         "failed_sources": failed,
         "categories": list(categories),
     }
+
+
+@celery_app.task
+def backfill_guiding_trends_task() -> dict:
+    """Fill guiding trends from harvest history already stored. No live APIs."""
+    db_client = DatabaseClient()
+    if db_client.count_guiding_trends() > 0:
+        db_client.decay_and_retire_guiding_trends()
+        return {"status": "success", "skipped": True, "reason": "already populated"}
+    return backfill_guiding_trends(db_client)
 
 
 _CURATION_MAX_CHAIN = int(os.environ.get("LLM_CURATION_MAX_CHAIN", "10"))

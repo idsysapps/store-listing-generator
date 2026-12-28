@@ -124,6 +124,19 @@ class TestGetUpcomingEvents:
         names = [event["name"] for event in events]
         assert "guadalupe" in names
 
+    def test_new_years_eve_is_in_the_late_december_window(self) -> None:
+        events = get_upcoming_events(date(2026, 12, 28))
+        names = [event["name"] for event in events]
+        nye = next(event for event in events if event["name"] == "new_years_eve")
+        assert "new_years_eve" in names
+        assert nye["event_date"] == "2026-12-31"
+        assert "new years eve shirt" in nye["seeds"]
+
+    def test_new_years_eve_is_outside_the_early_december_window(self) -> None:
+        events = get_upcoming_events(date(2026, 11, 20))
+        names = [event["name"] for event in events]
+        assert "new_years_eve" not in names
+
     def test_a_december_day_injects_one_guadalupe_seed_and_a_family_christmas(self) -> None:
         pairs = get_seeds_to_inject(date(2026, 12, 2))
         guadalupe = [seed for seed, event in pairs if event == "guadalupe"]

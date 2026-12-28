@@ -131,6 +131,27 @@ class TestBuildCustomBriefPrompt:
         user_msg = messages[-1]["content"]
         assert desc in user_msg
 
+    def test_a_sellable_prompt_includes_live_guiding_trends(self) -> None:
+        messages = build_custom_brief_prompt(
+            "new year's eve shirt 2026 2027",
+            "dtf_apparel",
+            guiding_trends=[{"query": "six seven", "rank_score": 9000}],
+        )
+        combined = messages[0]["content"] + messages[1]["content"]
+        assert "six seven" in combined
+        assert "new year's eve shirt 2026 2027" in messages[1]["content"]
+        assert "do not drop" in combined.lower() or "requested" in combined.lower()
+
+    def test_a_personal_prompt_does_not_include_guiding_trends(self) -> None:
+        messages = build_custom_brief_prompt(
+            "shirt for my daughters first baseball game",
+            "dtf_apparel",
+            personal_use=True,
+            guiding_trends=[{"query": "six seven", "rank_score": 9000}],
+        )
+        combined = messages[0]["content"] + messages[1]["content"]
+        assert "six seven" not in combined
+
     def test_includes_product_type(self) -> None:
         messages = build_custom_brief_prompt("test idea", "sublimation")
         user_msg = messages[-1]["content"]

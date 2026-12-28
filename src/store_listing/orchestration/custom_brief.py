@@ -90,7 +90,9 @@ def _system_prompt(enabled: Sequence[str] | None, personal_use: bool) -> str:
         "- If the operator quoted a shirt line, you may keep that line as the headline.\n"
         "- kicker_text and tagline_text are optional shirt lines.\n"
         "- scene_description is an isolated illustration of the idea, with no lettering "
-        "and no product mockup.\n\n"
+        "and no product mockup.\n"
+        "- Live guiding trends are optional flavor. Keep the design request as the "
+        "subject. Use a popular phrase when it fits. Do not drop the requested subject.\n\n"
     )
     personal_use_rules = ""
     introduction = "You turn one design request into a print-ready design brief.\n\n"
@@ -169,6 +171,7 @@ def build_custom_brief_prompt(
     *,
     personal_use: bool = False,
     enabled: Sequence[str] | None = None,
+    guiding_trends: Sequence[dict[str, Any]] | None = None,
 ) -> list[dict[str, str]]:
     prompt = _system_prompt(enabled, personal_use)
     today = datetime.now(tz=UTC).strftime("%Y-%m-%d")
@@ -184,10 +187,21 @@ def build_custom_brief_prompt(
             "Write a visual scene for the illustration."
         )
         idea_label = "Design request"
+    trend_block = ""
+    if not personal_use and guiding_trends:
+        lines = [
+            "Live guiding trends. Use them only when they fit. Do not drop the requested subject."
+        ]
+        for trend in guiding_trends:
+            query = trend.get("query")
+            if query:
+                lines.append(f"- {query} (rank={trend.get('rank_score', 0)})")
+        trend_block = "\n".join(lines) + "\n\n"
     user_content = (
         f"Today's date: {today}\n"
         f"{idea_label}: {description}\n"
         f"Requested product type: {product_type}\n\n"
+        f"{trend_block}"
         f"{instruction}"
     )
     return [
@@ -584,8 +598,20 @@ def create_custom_brief(
     watch = _open_watch(brief_id, personal_use, progress_client)
     _watch_phase(watch, "writing")
 
+    guiding_trends: list[dict[str, Any]] = []
+    if not personal_use:
+        loader = getattr(db_client, "list_top_guiding_trends", None)
+        raw_trends = loader() if callable(loader) else []
+        if isinstance(raw_trends, list):
+            guiding_trends = [
+                trend for trend in raw_trends if isinstance(trend, dict) and trend.get("query")
+            ]
     messages = build_custom_brief_prompt(
-        description, product_type, personal_use=personal_use, enabled=enabled
+        description,
+        product_type,
+        personal_use=personal_use,
+        enabled=enabled,
+        guiding_trends=guiding_trends,
     )
 
     raw, error = create_answer(llm_completions, model, messages, "custom_brief", temperature=0)
