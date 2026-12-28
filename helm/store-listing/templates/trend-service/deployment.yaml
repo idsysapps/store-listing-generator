@@ -17,6 +17,11 @@ spec:
       {{- include "store-listing.trend-service.selectorLabels" . | nindent 6 }}
   template:
     metadata:
+      annotations:
+        # Production uses :latest, so the image string does not change on
+        # upgrade. The release revision does, which rolls the pods and pulls
+        # the new image (issue #413).
+        store-listing.io/helm-revision: {{ .Release.Revision | quote }}
       labels:
         {{- include "store-listing.labels" . | nindent 8 }}
         {{- include "store-listing.trend-service.selectorLabels" . | nindent 8 }}
