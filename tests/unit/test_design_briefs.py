@@ -171,6 +171,23 @@ class TestBuildBriefPrompt:
         assert user_data["date"] == "2026-10-26"
         assert user_data["upcoming_events"][0]["name"] == "halloween"
 
+    def test_includes_top_guiding_trends_beside_the_seed_mix(self) -> None:
+        messages = build_brief_prompt(
+            candidates=[_briefable(1, "new years eve shirt")],
+            context=[],
+            today=date(2026, 12, 28),
+            guiding_trends=[
+                {"query": "six seven", "rank_score": 9000},
+                {"query": "pickleball mom", "rank_score": 4000},
+            ],
+        )
+
+        user_data = json.loads(messages[1]["content"])
+        system = messages[0]["content"].lower()
+        assert user_data["guiding_trends"][0]["query"] == "six seven"
+        assert "keep the seed" in system or "seed as the subject" in system
+        assert "guiding" in system
+
     def test_includes_product_tags_per_seed(self) -> None:
         messages = build_brief_prompt(
             candidates=[

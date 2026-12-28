@@ -184,6 +184,10 @@ def system_prompt(enabled: Sequence[str] | None = None) -> str:
         "- reasoning: why this concept is timely or evergreen and marketable (cite the "
         "trend signals)\n"
         "- source_seed_ids: array of seed IDs from the input that inspired this brief\n\n"
+        "GUIDING TRENDS: guiding_trends are phrases that are popular right now. "
+        "Keep the seed as the subject. Use a guiding phrase when it fits the shirt, "
+        "audience, or season. Leave it unused when it does not fit. Do not replace "
+        "the seed with the trend.\n\n"
         f"{layout_rules(types)}\n"
         f"{dtf_rules(types)}\n"
         f"{copy_mode_rules()}\n"
@@ -377,6 +381,8 @@ class DesignBriefDBClient(Protocol):
     def list_briefable_seeds(
         self, cooldown_days: int | None = None, limit: int | None = None
     ) -> list[BriefableCandidate]: ...
+
+    def list_top_guiding_trends(self, limit: int = 8) -> list[dict[str, Any]]: ...
 
     def list_trend_seeds_with_parent(self) -> list[tuple[int, str]]: ...
 
@@ -691,6 +697,7 @@ def build_brief_prompt(
     extra_instructions: list[str] | None = None,
     enabled: Sequence[str] | None = None,
     recent_concepts: Sequence[str] = (),
+    guiding_trends: Sequence[dict[str, Any]] | None = None,
 ) -> list[dict[str, str]]:
     truncated = candidates[:MAX_SEEDS_PER_BRIEF]
 
@@ -726,6 +733,12 @@ def build_brief_prompt(
         "brief_slots": _brief_slots(today, observance=bool(context)),
         "signals_by_source": dict(by_source),
     }
+    if guiding_trends:
+        payload["guiding_trends"] = [
+            {"query": trend.get("query"), "rank_score": trend.get("rank_score")}
+            for trend in guiding_trends
+            if trend.get("query")
+        ]
 
     if recent_concepts:
         # The store already has these scenes; the model must write others
@@ -1226,6 +1239,21 @@ def offered_materials(
     return db_client.list_active_materials()
 
 
+def _load_guiding_trends(db_client: DesignBriefDBClient) -> list[dict[str, Any]]:
+    """The hottest live phrases, or an empty list when the store cannot load them."""
+    loader = getattr(db_client, "list_top_guiding_trends", None)
+    if not callable(loader):
+        return []
+    try:
+        raw = loader()
+    except Exception:
+        logger.warning("Could not load guiding trends for the brief batch", exc_info=True)
+        return []
+    if not isinstance(raw, list):
+        return []
+    return [trend for trend in raw if isinstance(trend, dict) and trend.get("query")]
+
+
 def _event_themes_of(
     briefs: Sequence[Any],
     seed_themes: dict[int, str | None],
@@ -1292,6 +1320,7 @@ def generate_design_briefs(
     # so it writes something else, and a repeat is dropped afterwards
     # (issue #270).
     recent_concepts = list(db_client.list_recent_brief_concepts(BRIEF_CONCEPT_COOLDOWN_DAYS) or [])
+    guiding_trends = _load_guiding_trends(db_client)
     messages = build_brief_prompt(
         candidates,
         context,
@@ -1299,6 +1328,7 @@ def generate_design_briefs(
         materials=materials,
         enabled=enabled,
         recent_concepts=recent_concepts,
+        guiding_trends=guiding_trends,
     )
 
     rejections: list[str] = []
@@ -1323,6 +1353,7 @@ def generate_design_briefs(
             materials=materials,
             enabled=enabled,
             recent_concepts=recent_concepts,
+            guiding_trends=guiding_trends,
             extra_instructions=[
                 (
                     f"The previous answer had {len(rejections)} briefs whose text was "
@@ -1378,6 +1409,7 @@ def generate_design_briefs(
             today,
             materials=materials,
             enabled=enabled,
+            guiding_trends=guiding_trends,
             extra_instructions=[
                 (
                     f"The previous answer was {evergreen} evergreen briefs out of "
@@ -1412,6 +1444,7 @@ def generate_design_briefs(
             materials=materials,
             enabled=enabled,
             recent_concepts=recent_concepts,
+            guiding_trends=guiding_trends,
             extra_instructions=[
                 (
                     f"The previous answer had no brief for {named}. Write shirt designs "
@@ -1454,6 +1487,7 @@ def generate_design_briefs(
             materials=materials,
             enabled=enabled,
             recent_concepts=recent_concepts,
+            guiding_trends=guiding_trends,
             extra_instructions=[
                 (
                     "The previous answer named the faith on a seed that was not a "

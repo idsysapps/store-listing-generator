@@ -69,6 +69,7 @@ def test_fetch_daily_trends_harvests_active_seeds(redis_url: str) -> None:
         ActiveSeed(id=1, query="hoodie", promotion_score=0),
         ActiveSeed(id=2, query="gift", promotion_score=0),
     ]
+    db_mock.list_top_guiding_trends.return_value = []
     trends_mock = MagicMock()
     trends_mock.harvest_and_store.return_value = ([object()], [])
 
@@ -92,6 +93,7 @@ def test_fetch_daily_trends_falls_back_to_starter_seeds(redis_url: str) -> None:
 
     db_mock = MagicMock()
     db_mock.list_active_seeds.return_value = []
+    db_mock.list_top_guiding_trends.return_value = []
     trends_mock = MagicMock()
     trends_mock.harvest_and_store.return_value = ([object()], [])
 

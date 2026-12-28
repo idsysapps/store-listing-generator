@@ -238,6 +238,16 @@ SEASONAL_SEED_RULES: Final[dict[str, SeasonalRule]] = {
         ],
         seeds_per_day=1,
     ),
+    "new_years_eve": SeasonalRule(
+        date=(12, 31),
+        inject_days_before=30,
+        seeds=[
+            "new years eve shirt",
+            "happy new year shirt",
+            "new year family shirt",
+            "new years eve party shirt",
+        ],
+    ),
 }
 
 # Standing themes. They are not tied to a date, so they are always in
