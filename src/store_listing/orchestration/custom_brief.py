@@ -80,16 +80,20 @@ def _system_prompt(enabled: Sequence[str] | None, personal_use: bool) -> str:
     types = list(enabled) if enabled else sorted(PRODUCT_TAGS)
     product_types = ", ".join(f"'{t}'" for t in types)
 
-    literal_rules = (
-        "LITERAL WORDS: concept, headline_text, and scene_description are the customer's "
-        "words, copied exactly. Do not invent a slogan, a joke, a new identity, or a "
-        "substitute subject. Do not drop a word the customer wrote.\n\n"
+    literal_rules = ""
+    designer_rules = (
+        "DESIGN REQUEST: the description is what the operator asked to have designed. "
+        "It is not automatically the shirt headline or the illustration.\n"
+        "- Choose copy_mode: caption, type_hero, or no_text.\n"
+        "- headline_text is a short wearable line (1-6 words) when the shirt needs "
+        "words, or null when copy_mode is no_text.\n"
+        "- If the operator quoted a shirt line, you may keep that line as the headline.\n"
+        "- kicker_text and tagline_text are optional shirt lines.\n"
+        "- scene_description is an isolated illustration of the idea, with no lettering "
+        "and no product mockup.\n\n"
     )
     personal_use_rules = ""
-    introduction = (
-        "You fill in the production fields of one design brief. The customer already "
-        "wrote the design.\n\n"
-    )
+    introduction = "You turn one design request into a print-ready design brief.\n\n"
     ip_rules = (
         "IMPORTANT: Do not use licensed IP (movie characters, team logos, brand names). "
         "Respond ONLY with valid JSON."
@@ -98,6 +102,12 @@ def _system_prompt(enabled: Sequence[str] | None, personal_use: bool) -> str:
         introduction = (
             "You fill in the production fields of one design brief for a PERSONAL ITEM "
             "(not for resale). The customer already wrote the design.\n\n"
+        )
+        designer_rules = ""
+        literal_rules = (
+            "LITERAL WORDS: concept, headline_text, and scene_description are the customer's "
+            "words, copied exactly. Do not invent a slogan, a joke, a new identity, or a "
+            "substitute subject. Do not drop a word the customer wrote.\n\n"
         )
         personal_use_rules = (
             "This is a personal item, and it is a print-ready shirt graphic.\n"
@@ -115,6 +125,7 @@ def _system_prompt(enabled: Sequence[str] | None, personal_use: bool) -> str:
     return (
         f"{introduction}"
         f"{literal_rules}"
+        f"{designer_rules}"
         f"{personal_use_rules}"
         f"{product_catalog(types)}\n"
         f"{personal_content_scope_rules() if personal_use else content_scope_rules()}\n"
@@ -161,11 +172,23 @@ def build_custom_brief_prompt(
 ) -> list[dict[str, str]]:
     prompt = _system_prompt(enabled, personal_use)
     today = datetime.now(tz=UTC).strftime("%Y-%m-%d")
+    if personal_use:
+        instruction = (
+            "Copy the design idea into the concept, the headline, and the scene. Do not rewrite it."
+        )
+        idea_label = "Design idea"
+    else:
+        instruction = (
+            "Write one print-ready design brief for this design request. "
+            "Decide whether the shirt needs a headline. "
+            "Write a visual scene for the illustration."
+        )
+        idea_label = "Design request"
     user_content = (
         f"Today's date: {today}\n"
-        f"Design idea: {description}\n"
+        f"{idea_label}: {description}\n"
         f"Requested product type: {product_type}\n\n"
-        "Copy the design idea into the concept, the headline, and the scene. Do not rewrite it."
+        f"{instruction}"
     )
     return [
         {"role": "system", "content": prompt},
@@ -682,10 +705,6 @@ def create_custom_brief(
         brief = replace(
             brief,
             concept=words,
-            headline_text=words,
-            scene_description=words,
-            tagline_text=None,
-            kicker_text=None,
             personal_use=False,
             style_preset=requested_style or brief.style_preset,
         )

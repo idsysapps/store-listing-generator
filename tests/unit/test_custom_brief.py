@@ -178,12 +178,16 @@ class TestBuildCustomBriefPrompt:
         assert "no_text" in system
         assert "kicker_text" in system
 
-    def test_system_prompt_keeps_the_customers_words(self) -> None:
+    def test_system_prompt_lets_the_model_write_the_shirt_copy(self) -> None:
         messages = build_custom_brief_prompt("a groovy ghost", "dtf_apparel")
 
         system = messages[0]["content"]
-        assert "copied exactly" in system
-        assert "Do not rewrite it." in messages[1]["content"]
+        user = messages[1]["content"]
+        assert "copied exactly" not in system
+        assert "Do not rewrite it." not in user
+        assert "design request" in system.lower() or "design request" in user.lower()
+        assert "headline" in system.lower()
+        assert "no_text" in system
 
     def test_returns_system_and_user_messages(self) -> None:
         messages = build_custom_brief_prompt("test", "dtf_apparel")
@@ -518,10 +522,12 @@ class TestCreateCustomBrief:
         assert result["status"] == "success"
         stored = db.update_design_brief.call_args.kwargs
         assert stored["concept"] == "gnome train"
-        assert stored["headline_text"] == "gnome train"
-        assert stored["scene_description"] == "gnome train"
-        assert stored["tagline_text"] is None
-        assert stored["kicker_text"] is None
+        assert stored["headline_text"] == "NIGHT TRAIN"
+        assert stored["scene_description"] == (
+            "a garden gnome driving a night train through a kitchen"
+        )
+        assert stored["tagline_text"] == "THROUGH A KITCHEN"
+        assert stored["kicker_text"] == "GNOME ON THE MOVE"
 
     def test_passes_correct_fields_to_db(self) -> None:
         db = self._mock_db()
@@ -539,8 +545,8 @@ class TestCreateCustomBrief:
         call_kwargs = db.update_design_brief.call_args
         assert call_kwargs.kwargs["concept"] == "baseball shirt"
         assert call_kwargs.kwargs["audience"] == "Parents"
-        assert call_kwargs.kwargs["headline_text"] == "baseball shirt"
-        assert call_kwargs.kwargs["scene_description"] == "baseball shirt"
+        assert call_kwargs.kwargs["headline_text"] == "Game Day!"
+        assert call_kwargs.kwargs["scene_description"] == "child with bat"
         assert call_kwargs.kwargs["llm_model"] == "model-x"
         assert call_kwargs.kwargs["batch_id"] == "custom"
         assert call_kwargs.kwargs["copy_mode"] == "caption"
@@ -563,8 +569,60 @@ class TestCreateCustomBrief:
 
         call_kwargs = db.update_design_brief.call_args.kwargs
         assert call_kwargs["copy_mode"] == "type_hero"
-        assert call_kwargs["headline_text"] == "groovy ghost"
-        assert call_kwargs["kicker_text"] is None
+        assert call_kwargs["headline_text"] == "BOO JEE"
+        assert call_kwargs["kicker_text"] == "IN MY SPOOKY ERA"
+        assert call_kwargs["scene_description"] == "a ghost weaving through the letters"
+
+    def test_a_design_request_keeps_the_llm_headline_and_scene(self) -> None:
+        db = self._mock_db()
+        llm = self._mock_llm(
+            _brief_response(
+                concept="New Year countdown",
+                copy_mode="caption",
+                headline_text="Hello 2027",
+                scene_description="a gold clock striking midnight beside two champagne flutes",
+            )
+        )
+
+        create_custom_brief(
+            db,
+            llm,
+            "model-x",
+            "2026 into 2027 meme for new year’s eve",
+            "dtf_apparel",
+        )
+
+        stored = db.update_design_brief.call_args.kwargs
+        assert stored["concept"] == "2026 into 2027 meme for new year’s eve"
+        assert stored["headline_text"] == "Hello 2027"
+        assert stored["scene_description"] == (
+            "a gold clock striking midnight beside two champagne flutes"
+        )
+        assert stored["copy_mode"] == "caption"
+
+    def test_a_no_text_llm_brief_stores_no_headline(self) -> None:
+        db = self._mock_db()
+        llm = self._mock_llm(
+            _brief_response(
+                copy_mode="no_text",
+                headline_text=None,
+                tagline_text=None,
+                scene_description="a gold clock striking midnight",
+            )
+        )
+
+        create_custom_brief(
+            db,
+            llm,
+            "model-x",
+            "2026 into 2027 meme for new year’s eve",
+            "dtf_apparel",
+        )
+
+        stored = db.update_design_brief.call_args.kwargs
+        assert stored["copy_mode"] == "no_text"
+        assert stored["headline_text"] is None
+        assert stored["scene_description"] == "a gold clock striking midnight"
 
     def test_a_sellable_custom_brief_gets_a_listing_description(self) -> None:
         db = self._mock_db()
@@ -738,6 +796,7 @@ class TestPersonalUsePrompt:
         system_msg = messages[0]["content"]
         assert "PERSONAL ITEM" in system_msg
         assert "copied exactly" in system_msg
+        assert "Do not rewrite it." in messages[1]["content"]
         assert "no backdrop" in system_msg
         assert "Do not use licensed IP" not in system_msg
 
