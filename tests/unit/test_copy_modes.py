@@ -165,6 +165,19 @@ class TestNormaliseCopyMode:
             == CAPTION
         )
 
+    def test_a_long_hero_headline_becomes_a_caption(self) -> None:
+        # A hero word is drawn giant. A sentence stays a caption the
+        # compositor can set with a font (issue #408).
+        assert (
+            normalise_copy_mode(
+                TYPE_HERO,
+                layout_type="auto",
+                headline_text="2026 into 2027 meme for new year’s eve",
+                tagline_text=None,
+            )
+            == CAPTION
+        )
+
     def test_a_text_only_layout_without_copy_is_still_a_caption(self) -> None:
         # The parser falls back to the concept for a text-only brief, so the
         # mode must not turn it into a no-text row before that happens.

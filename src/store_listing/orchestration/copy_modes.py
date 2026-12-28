@@ -156,6 +156,10 @@ def normalise_copy_mode(
             return CAPTION if has_tagline else NO_TEXT
         if scene_fills_print_area(scene_description):
             return CAPTION
+        # A hero word is drawn giant. A longer line stays a caption the
+        # compositor can set with a font (issue #408).
+        if len((headline_text or "").split()) > MAX_HERO_WORDS:
+            return CAPTION
         return TYPE_HERO
     if mode == NO_TEXT:
         return NO_TEXT
