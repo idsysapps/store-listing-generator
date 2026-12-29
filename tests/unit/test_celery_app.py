@@ -3,6 +3,7 @@ import os
 from unittest.mock import MagicMock, patch
 
 import pytest
+from celery.signals import worker_ready
 
 from store_listing.orchestration.promotion import ActiveSeed
 
@@ -690,3 +691,22 @@ def test_inject_context_seeds_task_calls_injector(redis_url: str) -> None:
 
     assert result["status"] == "success"
     mock_inject.assert_called_once_with(db_mock)
+
+
+def test_worker_start_queues_the_guiding_trend_rebuild(redis_url: str) -> None:
+    module = _reload(redis_url)
+    with patch.object(module.backfill_guiding_trends_task, "delay") as delay:
+        worker_ready.send(sender=None)
+
+    delay.assert_called_once_with()
+
+
+def test_guiding_trend_rebuild_can_be_forced(redis_url: str) -> None:
+    module = _reload(redis_url)
+    with (
+        patch.object(module, "DatabaseClient"),
+        patch.object(module, "ensure_guiding_trends_backfilled", return_value=None),
+        patch.object(module, "backfill_guiding_trends", return_value={"status": "rebuilt"}),
+    ):
+        assert module.backfill_guiding_trends_task.run()["skipped"] is True
+        assert module.backfill_guiding_trends_task.run(force=True) == {"status": "rebuilt"}

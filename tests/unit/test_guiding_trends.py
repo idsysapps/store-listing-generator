@@ -2,14 +2,20 @@
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from store_listing.orchestration.guiding_trends import (
+    RETIRE_FLOOR,
+    SCORING_VERSION,
     TOP_GUIDING_TRENDS,
+    GuidingHit,
     GuidingTrend,
     HarvestSignal,
     backfill_guiding_trends,
     canonical_guiding_phrase,
     decay_guiding_trend,
     ensure_guiding_trends_backfilled,
+    guiding_hit_score,
     rank_after_hit,
     should_retire,
     top_guiding_trends,
@@ -56,6 +62,28 @@ class TestCanonicalGuidingPhrase:
         )
         assert canonical_guiding_phrase("67 meme shirt", source="etsy") == "six seven"
 
+    @pytest.mark.parametrize(
+        "title",
+        [
+            "dancing skeleton shirt for women, funny halloween gifts, tt67",
+            "national park sticker, 4 x 2.67 inches",
+            "gift for 67 year old dad shirt",
+            "gift for mom turning 67, funny shirt",
+            "67th birthday shirt",
+            "family ornament for family of 2 3 4 5 6 7 8 9 10",
+            "vintage welders cap made in usa - size 6 7/8",
+            "toddler shirt ages 6-7 years",
+        ],
+    )
+    def test_codes_ages_and_sizes_are_not_six_seven(self, title: str) -> None:
+        assert canonical_guiding_phrase(title, source="etsy") != "six seven"
+
+    def test_a_result_harvested_from_six_seven_keeps_its_own_phrase(self) -> None:
+        assert canonical_guiding_phrase("pickleball mom", context="six seven") == "pickleball mom"
+
+    def test_shopping_searches_are_dropped(self) -> None:
+        assert canonical_guiding_phrase("coffee shops near me") is None
+
     def test_a_short_search_phrase_is_kept(self) -> None:
         assert canonical_guiding_phrase("new years eve shirt") == "new years eve shirt"
 
@@ -68,6 +96,31 @@ class TestCanonicalGuidingPhrase:
 
     def test_a_video_title_without_the_meme_is_dropped(self) -> None:
         assert canonical_guiding_phrase("67 Kid - Unstoppable", source="youtube") is None
+
+
+class TestGuidingHitScore:
+    def test_a_weak_youtube_tag_stays_below_the_floor(self) -> None:
+        assert guiding_hit_score("youtube", "hashtag", 2, 2) < RETIRE_FLOOR
+
+    def test_a_tag_from_one_video_does_not_count(self) -> None:
+        assert guiding_hit_score("youtube", "hashtag", 177, 1) == 0
+
+    def test_a_strong_youtube_tag_counts(self) -> None:
+        strong = guiding_hit_score("youtube", "hashtag", 600, 5)
+        assert RETIRE_FLOOR < strong < 10000
+        assert strong > guiding_hit_score("youtube", "hashtag", 60, 3)
+
+    @pytest.mark.parametrize(
+        ("source", "query_type"),
+        [("google", "interest"), ("discovery", "top"), ("pinterest", "board"), ("other", "x")],
+    )
+    def test_unscored_signals_get_no_rank(self, source: str, query_type: str) -> None:
+        assert guiding_hit_score(source, query_type, 100, 0) == 0
+
+    def test_large_google_rises_stay_ordered(self) -> None:
+        assert guiding_hit_score("google", "rising", 0, 2_000_000) > guiding_hit_score(
+            "google", "rising", 0, 50_000
+        )
 
 
 class TestGuidingTrendRank:
@@ -93,6 +146,16 @@ class TestGuidingTrendRank:
 
     def test_a_hot_recent_trend_stays_live(self) -> None:
         assert should_retire(rank_score=6000, last_seen=NOW, now=NOW) is False
+
+    def test_a_holiday_phrase_is_not_offered_out_of_season(self) -> None:
+        trends = [
+            GuidingTrend(query="halloween coffee", rank_score=9000, last_seen_at=NOW),
+            GuidingTrend(query="new years eve party", rank_score=4000, last_seen_at=NOW),
+        ]
+
+        chosen = top_guiding_trends(trends, now=NOW)
+
+        assert [trend.query for trend in chosen] == ["new years eve party"]
 
     def test_the_hottest_live_phrases_are_offered_first(self) -> None:
         trends = [
@@ -122,127 +185,163 @@ class TestGuidingTrendRank:
 
         assert [trend.query for trend in chosen] == ["pickleball mom"]
 
+    def test_variants_of_one_phrase_take_one_place(self) -> None:
+        trends = [
+            GuidingTrend(query="new years eve shirt", rank_score=9000, last_seen_at=NOW),
+            GuidingTrend(query="shirt for new years eve", rank_score=8000, last_seen_at=NOW),
+            GuidingTrend(query="new years eve shirt women", rank_score=7000, last_seen_at=NOW),
+            GuidingTrend(query="pickleball mom", rank_score=4000, last_seen_at=NOW),
+        ]
+
+        chosen = top_guiding_trends(trends, now=NOW)
+
+        assert [trend.query for trend in chosen] == ["new years eve shirt", "pickleball mom"]
+
 
 class _History:
-    def __init__(self, signals: list[HarvestSignal], *, existing: int = 0) -> None:
+    def __init__(
+        self, signals: list[HarvestSignal], *, existing: int = 0, version: str | None = None
+    ) -> None:
         self.signals = signals
         self.existing = existing
-        self.observed: list[tuple[str, int, datetime, str]] = []
-        self.api_calls = 0
+        self.version = version
+        self.hits: list[GuidingHit] = []
         self.listed = 0
+        self.replaced = 0
 
-    def list_historic_harvest_signals(self) -> list[HarvestSignal]:
+    def list_historic_harvest_signals(self, since: datetime) -> list[HarvestSignal]:
         self.listed += 1
         return list(self.signals)
 
-    def observe_guiding_trend(
-        self,
-        query: str,
-        *,
-        hit_score: int,
-        seen_at: datetime,
-        source: str,
-        alias: str | None = None,
-    ) -> None:
-        self.observed.append((query, hit_score, seen_at, source))
+    def replace_guiding_trends(self, hits: list[GuidingHit], version: str) -> None:
+        self.replaced += 1
+        self.hits = list(hits)
+        self.version = version
 
-    def decay_and_retire_guiding_trends(self, now: datetime | None = None) -> int:
-        return 0
+    def guiding_trends_version(self) -> str | None:
+        return self.version
 
     def count_guiding_trends(self) -> int:
         return self.existing
 
 
+def _signal(
+    query: str,
+    *,
+    seed: str = "funny",
+    source: str = "google",
+    query_type: str = "rising",
+    score: int = 0,
+    delta: int = 60000,
+    days: int = 1,
+    rejected: bool = False,
+) -> HarvestSignal:
+    return HarvestSignal(
+        query=query,
+        source_seed=seed,
+        source=source,
+        query_type=query_type,
+        score=score,
+        delta=delta,
+        seen_at=NOW - timedelta(days=days),
+        rejected=rejected,
+    )
+
+
 class TestBackfillGuidingTrends:
-    def test_backfill_reads_existing_harvest_rows_and_does_not_need_live_apis(self) -> None:
+    def test_backfill_merges_aliases_from_existing_harvest_rows(self) -> None:
         history = _History(
             [
-                HarvestSignal(
-                    query="6 7 shirt: six seven viral halloween meme design",
-                    source_seed="viral halloween",
+                _signal(
+                    "6 7 shirt: six seven viral halloween meme design",
                     source="etsy",
                     query_type="search",
                     score=4,
                     delta=0,
-                    seen_at=NOW - timedelta(days=2),
+                    days=2,
                 ),
-                HarvestSignal(
-                    query="sixseven",
-                    source_seed="funny",
-                    source="tiktok",
-                    query_type="hashtag",
-                    score=800000,
-                    delta=12,
-                    seen_at=NOW - timedelta(days=1),
-                ),
-                HarvestSignal(
-                    query="67 Kid - Unstoppable",
-                    source_seed="Shin Sonic",
+                _signal("sixseven", source="tiktok", query_type="hashtag", score=800000, delta=12),
+                _signal(
+                    "67 Kid - Unstoppable",
+                    seed="Shin Sonic",
                     source="youtube",
                     query_type="video",
                     score=1000,
                     delta=0,
-                    seen_at=NOW - timedelta(days=90),
+                    days=90,
                 ),
             ]
         )
 
         result = backfill_guiding_trends(history, now=NOW)
 
-        queries = [row[0] for row in history.observed]
-        assert history.api_calls == 0
         assert result["observed"] == 1
-        assert queries == ["six seven"]
-        assert "67 Kid - Unstoppable" not in queries
+        assert [hit.query for hit in history.hits] == ["six seven"]
+        assert history.hits[0].first_seen_at == NOW - timedelta(days=2)
+        assert len(history.hits[0].aliases) == 2
 
     def test_backfill_keeps_the_latest_heat_for_a_phrase(self) -> None:
         history = _History(
             [
-                HarvestSignal(
-                    query="six seven shirt",
-                    source_seed="meme",
-                    source="amazon",
-                    query_type="search",
-                    score=2,
-                    delta=0,
-                    seen_at=NOW - timedelta(days=20),
-                ),
-                HarvestSignal(
-                    query="six-seven",
-                    source_seed="hoodie",
-                    source="google",
-                    query_type="rising",
-                    score=0,
-                    delta=6000,
-                    seen_at=NOW - timedelta(days=1),
-                ),
+                _signal("six-seven", delta=600000),
+                _signal("six seven shirt", source="amazon", query_type="search", score=2, days=20),
             ]
         )
 
         backfill_guiding_trends(history, now=NOW)
 
-        latest = [row for row in history.observed if row[0] == "six seven"][-1]
-        assert latest[2] == NOW - timedelta(days=1)
-        assert latest[1] >= 6000
+        assert history.hits[0].seen_at == NOW - timedelta(days=1)
+        assert history.hits[0].hit_score == guiding_hit_score("google", "rising", 0, 600000)
 
-    def test_backfill_skips_when_the_table_already_has_phrases(self) -> None:
+    def test_backfill_leaves_out_weak_and_stale_phrases(self) -> None:
         history = _History(
             [
-                HarvestSignal(
-                    query="six seven",
-                    source_seed="meme",
-                    source="tiktok",
-                    query_type="hashtag",
-                    score=100,
-                    delta=0,
-                    seen_at=NOW,
-                )
-            ],
-            existing=3,
+                _signal(
+                    "finger family", source="youtube", query_type="hashtag", score=177, delta=1
+                ),
+                _signal("old phrase", days=30),
+            ]
         )
 
-        result = ensure_guiding_trends_backfilled(history)
+        backfill_guiding_trends(history, now=NOW)
 
-        assert result is None
+        assert history.hits == []
+
+    def test_backfill_leaves_out_queries_curation_rejected(self) -> None:
+        history = _History(
+            [
+                _signal("baby boomer songs", rejected=True),
+                _signal("six seven shirt", rejected=True),
+            ]
+        )
+
+        backfill_guiding_trends(history, now=NOW)
+
+        assert [hit.query for hit in history.hits] == ["six seven"]
+
+    def test_a_known_meme_found_low_in_search_results_still_counts(self) -> None:
+        history = _History(
+            [
+                _signal(
+                    "six seven countdown sweatshirt", source="etsy", query_type="search", score=1
+                ),
+                _signal("plain cotton tote", source="etsy", query_type="search", score=1),
+            ]
+        )
+
+        backfill_guiding_trends(history, now=NOW)
+
+        assert [hit.query for hit in history.hits] == ["six seven"]
+
+    def test_backfill_skips_when_the_table_is_current(self) -> None:
+        history = _History([_signal("six seven")], existing=3, version=SCORING_VERSION)
+
+        assert ensure_guiding_trends_backfilled(history) is None
         assert history.listed == 0
-        assert history.observed == []
+
+    def test_a_table_built_with_old_scoring_is_rebuilt(self) -> None:
+        history = _History([_signal("six seven")], existing=3, version=None)
+
+        assert ensure_guiding_trends_backfilled(history) is not None
+        assert history.replaced == 1
+        assert history.version == SCORING_VERSION
