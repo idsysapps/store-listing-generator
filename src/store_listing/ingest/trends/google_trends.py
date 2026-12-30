@@ -223,6 +223,8 @@ class DatabaseClient:
                 VALUES (%s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (query) DO UPDATE SET
                     source_seed = EXCLUDED.source_seed,
+                    source = EXCLUDED.source,
+                    query_type = EXCLUDED.query_type,
                     score = EXCLUDED.score,
                     delta = EXCLUDED.delta,
                     promotion_score = EXCLUDED.promotion_score

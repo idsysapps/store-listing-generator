@@ -91,6 +91,27 @@ def test_rescore_gives_context_seeds_the_mid_range_score() -> None:
     assert pool.updated_seeds[9] == CONTEXT_SEED_SCORE
 
 
+def test_rescore_keeps_a_rising_row_with_stored_top_heat() -> None:
+    pool = _Pool(
+        candidates=[
+            SeedCandidate(
+                id=8,
+                query="risen phrase",
+                source="google",
+                query_type="rising",
+                score=50,
+                delta=0,
+                promotion_score=5000,
+            )
+        ]
+    )
+
+    ensure_seed_pool_rescored(pool)
+
+    assert pool.updated_candidates[8] == compute_novelty_score("google", "rising", 50, 0)
+    assert pool.updated_candidates[8] > 0
+
+
 def test_rescore_is_skipped_when_the_stored_version_is_current() -> None:
     pool = _Pool(version=SEED_POOL_SCORING_VERSION, candidates=[_candidate()])
 

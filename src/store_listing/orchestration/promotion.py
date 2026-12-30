@@ -60,7 +60,7 @@ DEFAULT_PROTECTED_SEED_SHARE: Final[float] = 0.4
 # Mid-range score for calendar, evergreen, and model-suggested event seeds.
 DEFAULT_CONTEXT_SEED_SCORE: Final[int] = 4000
 # Bump when seed-pool scoring changes, so stored rows are rescored once.
-SEED_POOL_SCORING_VERSION: Final[str] = "1"
+SEED_POOL_SCORING_VERSION: Final[str] = "2"
 # How many seeds of each kind the brief task may see in one batch.
 DEFAULT_BRIEF_SEED_SEASONAL_QUOTA: Final[int] = 6
 DEFAULT_BRIEF_SEED_EVERGREEN_QUOTA: Final[int] = 8

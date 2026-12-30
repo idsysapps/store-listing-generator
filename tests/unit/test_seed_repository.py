@@ -120,6 +120,13 @@ def test_upsert_seed_candidate_returns_id() -> None:
         "seed_candidates" in sql and "ON CONFLICT (query)" in sql
         for sql, _ in cursor.executed_params
     )
+    sql = next(
+        sql
+        for sql, _ in cursor.executed_params
+        if "seed_candidates" in sql and "ON CONFLICT (query)" in sql
+    )
+    assert "query_type = EXCLUDED.query_type" in sql
+    assert "source = EXCLUDED.source" in sql
 
 
 def test_upsert_seed_candidate_returns_existing_when_conflict_locked() -> None:

@@ -41,6 +41,8 @@ PROMOTION_LINEAR_SCALES: Final[dict[tuple[str, str], int]] = {
 
 # Signals with no heat scale still need an order in the seed pool.
 FALLBACK_CAP: Final[int] = 1500
+# Discovery headlines arrive as ranks 1-10, not as a heat count.
+HEADLINE_RANK_FULL: Final[int] = 10
 _UNSCORED: Final[frozenset[tuple[str, str]]] = frozenset(
     {
         ("google", "interest"),
@@ -87,12 +89,24 @@ def promotion_heat_score(source: str, query_type: str, score: int, delta: int) -
     key = (source, query_type)
     if key in _UNSCORED:
         return 0
+    if key == ("discovery", "top"):
+        # Rank 10 earns the modest fallback cap; rank 1 stays well above 1.
+        rank = min(max(score, 0), HEADLINE_RANK_FULL)
+        return int(FALLBACK_CAP * rank / HEADLINE_RANK_FULL)
     if key in PROMOTION_LINEAR_SCALES:
         return max(0, min(8000, score * PROMOTION_LINEAR_SCALES[key]))
+    if key == ("google", "rising"):
+        if delta > 0:
+            full_raw, full_rank = LOG_SCALES[key]
+            return _log_rank(delta, full_raw, full_rank)
+        # A later top harvest can leave score populated and delta at 0 while
+        # query_type is still rising. Score that stored heat; do not invent it.
+        if score > 0:
+            return max(0, min(8000, score * PROMOTION_LINEAR_SCALES[("google", "top")]))
+        return 0
     if key in LOG_SCALES:
-        raw = delta if key == ("google", "rising") else score
         full_raw, full_rank = LOG_SCALES[key]
-        return _log_rank(raw, full_raw, full_rank)
-    if key in _UNSCORED or query_type == "interest":
+        return _log_rank(score, full_raw, full_rank)
+    if query_type == "interest":
         return 0
     return min(FALLBACK_CAP, max(0, score))

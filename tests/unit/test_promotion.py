@@ -84,11 +84,33 @@ class TestComputePromotionScore:
         assert board < strong_search
 
     def test_a_trending_headline_uses_a_modest_fallback(self) -> None:
-        headline = compute_promotion_score("discovery", "top", score=20, delta=0)
-        marketplace = compute_promotion_score("amazon", "search", score=10, delta=0)
+        # Production headline ranks are 1-10. Using that rank as the score
+        # dropped the recent median from 1,500 to 5 (issue #417).
+        low = compute_promotion_score("discovery", "top", score=1, delta=0)
+        mid = compute_promotion_score("discovery", "top", score=5, delta=0)
+        high = compute_promotion_score("discovery", "top", score=10, delta=0)
+        marketplace = compute_promotion_score("amazon", "search", score=7, delta=0)
 
-        assert 0 < headline <= 1500
-        assert headline < marketplace
+        assert 0 < low < mid < high <= 1500
+        assert mid > 5
+        assert high < marketplace
+
+    def test_a_rising_row_with_top_shaped_raw_values_does_not_rescore_to_zero(self) -> None:
+        # Harvest stores rising heat in delta and leaves score at 0. The
+        # candidate upsert can later write top-shaped values onto a rising
+        # row, so a real stored score must still rank.
+        scored = compute_promotion_score("google", "rising", score=50, delta=0)
+
+        assert scored == compute_promotion_score("google", "top", score=50, delta=0)
+        assert scored > 0
+
+    def test_a_rising_row_with_no_stored_heat_stays_zero(self) -> None:
+        assert compute_promotion_score("google", "rising", score=0, delta=0) == 0
+
+    def test_a_rising_row_with_a_real_delta_keeps_the_rising_scale(self) -> None:
+        assert compute_promotion_score(
+            "google", "rising", score=0, delta=250000
+        ) == guiding_hit_score("google", "rising", 0, 250000)
 
     def test_google_interest_stays_unscored(self) -> None:
         assert compute_promotion_score("google", "interest", score=80, delta=0) == 0

@@ -155,6 +155,6 @@ class TestNoveltyScoring:
         assert discovery > trend
 
     def test_the_score_stays_in_range(self) -> None:
-        score = compute_novelty_score("discovery", "search", score=20, delta=0)
+        score = compute_novelty_score("discovery", "top", score=10, delta=0)
 
         assert 0 <= score <= 10000
