@@ -601,7 +601,11 @@ def create_custom_brief(
     guiding_trends: list[dict[str, Any]] = []
     if not personal_use:
         loader = getattr(db_client, "list_top_guiding_trends", None)
-        raw_trends = loader() if callable(loader) else []
+        try:
+            raw_trends = loader() if callable(loader) else []
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Could not load guiding trends for the custom brief: %s", exc)
+            raw_trends = []
         if isinstance(raw_trends, list):
             guiding_trends = [
                 trend for trend in raw_trends if isinstance(trend, dict) and trend.get("query")

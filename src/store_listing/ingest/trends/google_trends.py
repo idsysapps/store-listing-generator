@@ -17,19 +17,23 @@ from store_listing.orchestration.brief_reranking import RerankableBrief
 from store_listing.orchestration.content_scope import excluded_theme
 from store_listing.orchestration.design_briefs import BriefableCandidate
 from store_listing.orchestration.guiding_trends import (
+    MAX_ALIASES,
+    GuidingHit,
     GuidingTrend,
     HarvestSignal,
     canonical_guiding_phrase,
-    decay_guiding_trend,
-    guiding_hit_score,
+    ensure_guiding_trends_backfilled,
+    is_known_phrase,
     rank_after_hit,
     should_retire,
+    signal_heat,
     top_guiding_trends,
 )
 from store_listing.orchestration.headline_voice import DEFAULT_VOICE
 from store_listing.orchestration.promotion import (
     BRIEF_SEED_COOLDOWN_DAYS,
     ORIGIN_TREND,
+    STARTER_SEEDS,
     ActiveSeed,
     SeedCandidate,
     compute_novelty_score,
@@ -39,6 +43,17 @@ from store_listing.orchestration.promotion import (
 from .schemas import QueryType, TrendHarvestRequest, TrendResult
 
 logger = logging.getLogger(__name__)
+
+_GUIDING_VERSION_KEY = "guiding_trends_scoring_version"
+_GUIDING_CUTOFF_KEY = "guiding_trends_orphan_cutoff"
+# Queries the curator turned down. A pivot also marks the candidate rejected,
+# so the curation log is what tells the two apart.
+_CURATION_REJECTED_SQL = """
+    SELECT lower(sc.query)
+    FROM seed_curation_log l
+    JOIN seed_candidates sc ON sc.id = l.candidate_id
+    WHERE l.action = 'reject'
+"""
 
 # The names a seed may not carry. The guard is shared with the text the brief
 # model writes, so a brand cannot slip in through the text (issue #225).
@@ -195,7 +210,6 @@ class DatabaseClient:
             query_type=query_type,
             score=score,
             delta=delta,
-            promotion_score=promotion_score,
         )
         if _is_candidate_noise(query):
             return None
@@ -304,44 +318,45 @@ class DatabaseClient:
             )
             return [(row[0], row[1], row[2], row[3], row[4], row[5]) for row in cur.fetchall()]
 
-    def list_historic_harvest_signals(self) -> list[HarvestSignal]:
-        """Harvest rows already stored, for a guiding-trend backfill."""
+    def list_historic_harvest_signals(self, since: datetime) -> list[HarvestSignal]:
+        """Harvest rows already stored since a moment, for a guiding-trend rebuild."""
+        # The first scoring fed unrelated phrases back into the harvesters.
+        # Their results have a parent that was never a seed (issue #415).
+        cutoff = self.get_app_setting(_GUIDING_CUTOFF_KEY) or datetime.now(tz=UTC).isoformat()
         with self.connect() as conn, conn.cursor() as cur:
+            cur.execute(_CURATION_REJECTED_SQL)
+            rejected = {row[0] for row in cur.fetchall()}
             cur.execute(
                 """
-                SELECT tq.query,
-                       tq.seed_keyword,
-                       COALESCE(ts.source, tq.source) AS source,
-                       COALESCE(ts.query_type, 'search') AS query_type,
-                       COALESCE(MAX(ts.score), 0) AS score,
-                       COALESCE(MAX(ts.delta), 0) AS delta,
-                       COALESCE(MAX(ts.fetched_at), MAX(tq.created_at)) AS seen_at
-                FROM trend_queries tq
-                LEFT JOIN trend_scores ts ON ts.query_id = tq.id
-                GROUP BY tq.id, tq.query, tq.seed_keyword,
-                         COALESCE(ts.source, tq.source),
-                         COALESCE(ts.query_type, 'search')
-                """
+                SELECT tq.query, tq.seed_keyword, ts.source, ts.query_type,
+                       ts.score, COALESCE(ts.delta, 0), ts.fetched_at
+                FROM trend_scores ts
+                JOIN trend_queries tq ON tq.id = ts.query_id
+                WHERE ts.fetched_at > %s
+                  AND ts.query_type IS NOT NULL
+                  AND ts.query_type <> 'interest'
+                  AND (
+                    ts.fetched_at >= %s::timestamptz
+                    OR ts.source NOT IN ('google', 'amazon', 'etsy', 'youtube')
+                    OR tq.seed_keyword = ANY(%s)
+                    OR EXISTS (SELECT 1 FROM active_seeds a WHERE a.query = tq.seed_keyword)
+                  )
+                """,
+                (since, cutoff, list(STARTER_SEEDS)),
             )
-            signals: list[HarvestSignal] = []
-            for row in cur.fetchall():
-                seen_at = row[6]
-                if not isinstance(seen_at, datetime):
-                    continue
-                if seen_at.tzinfo is None:
-                    seen_at = seen_at.replace(tzinfo=UTC)
-                signals.append(
-                    HarvestSignal(
-                        query=str(row[0]),
-                        source_seed=str(row[1] or ""),
-                        source=str(row[2] or "google"),
-                        query_type=str(row[3] or "search"),
-                        score=int(row[4] or 0),
-                        delta=int(row[5] or 0),
-                        seen_at=seen_at,
-                    )
+            return [
+                HarvestSignal(
+                    query=str(query),
+                    source_seed=str(seed or ""),
+                    source=str(source),
+                    query_type=str(query_type),
+                    score=int(score or 0),
+                    delta=int(delta or 0),
+                    seen_at=seen_at,
+                    rejected=str(query).lower() in rejected,
                 )
-            return signals
+                for query, seed, source, query_type, score, delta, seen_at in cur.fetchall()
+            ]
 
     def count_guiding_trends(self) -> int:
         with self.connect() as conn, conn.cursor() as cur:
@@ -349,174 +364,143 @@ class DatabaseClient:
             row = cur.fetchone()
             return 0 if row is None else int(row[0])
 
+    def guiding_trends_version(self) -> str | None:
+        return self.get_app_setting(_GUIDING_VERSION_KEY)
+
+    def replace_guiding_trends(self, hits: list[GuidingHit], version: str) -> None:
+        """Swap in a rebuilt guiding list in one transaction."""
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute("LOCK TABLE guiding_trends IN EXCLUSIVE MODE")
+            cur.execute("DELETE FROM guiding_trends")
+            cur.executemany(
+                """
+                INSERT INTO guiding_trends
+                    (query, aliases, rank_score, first_seen_at, last_seen_at, last_ranked_at)
+                VALUES (%s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
+                """,
+                [
+                    (hit.query, list(hit.aliases), hit.hit_score, hit.first_seen_at, hit.seen_at)
+                    for hit in hits
+                ],
+            )
+            cur.execute(
+                """
+                INSERT INTO app_settings (key, value, updated_at)
+                VALUES (%s, %s, NOW())
+                ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
+                """,
+                (_GUIDING_VERSION_KEY, version),
+            )
+            cur.execute(
+                """
+                INSERT INTO app_settings (key, value) VALUES (%s, NOW()::text)
+                ON CONFLICT (key) DO NOTHING
+                """,
+                (_GUIDING_CUTOFF_KEY,),
+            )
+
     def observe_guiding_trend(
         self,
         query: str,
         *,
         hit_score: int,
         seen_at: datetime,
-        source: str,
         alias: str | None = None,
     ) -> None:
         """Record a harvest hit and refresh the phrase rank."""
-        self.observe_guiding_trends(
-            [
-                {
-                    "query": query,
-                    "hit_score": hit_score,
-                    "seen_at": seen_at,
-                    "source": source,
-                    "alias": alias,
-                }
-            ]
-        )
-
-    def observe_guiding_trends(self, hits: list[dict[str, Any]]) -> None:
-        """Record many harvest hits in one connection."""
-        if not hits:
-            return
+        alias_value = (alias or query).strip().lower()
         with self.connect() as conn, conn.cursor() as cur:
-            for hit in hits:
-                self._observe_guiding_trend_row(cur, hit)
-
-    def _observe_guiding_trend_row(self, cur: Any, hit: dict[str, Any]) -> None:
-        query = str(hit["query"])
-        hit_score = int(hit["hit_score"])
-        seen_at = hit["seen_at"]
-        if not isinstance(seen_at, datetime):
-            return
-        if seen_at.tzinfo is None:
-            seen_at = seen_at.replace(tzinfo=UTC)
-        alias = hit.get("alias")
-        alias_value = (str(alias) if alias else query).strip().lower()
-        cur.execute(
-            """
-            SELECT rank_score, last_seen_at, aliases, retired_at
-            FROM guiding_trends
-            WHERE query = %s
-            """,
-            (query,),
-        )
-        row = cur.fetchone()
-        if row is None:
             cur.execute(
                 """
                 INSERT INTO guiding_trends
                     (query, aliases, rank_score, first_seen_at, last_seen_at, last_ranked_at)
                 VALUES (%s, %s, %s, %s, %s, %s)
+                ON CONFLICT (query) DO NOTHING
+                RETURNING id
                 """,
-                (
-                    query,
-                    [alias_value] if alias_value else [],
-                    hit_score,
-                    seen_at,
-                    seen_at,
-                    seen_at,
-                ),
+                (query, [alias_value], hit_score, seen_at, seen_at, seen_at),
             )
-            return
-
-        rank_score = int(row[0] or 0)
-        last_seen = row[1] if isinstance(row[1], datetime) else seen_at
-        if last_seen.tzinfo is None:
-            last_seen = last_seen.replace(tzinfo=UTC)
-        aliases = [str(item) for item in (row[2] or []) if item]
-        if alias_value and alias_value not in aliases:
-            aliases.append(alias_value)
-
-        if seen_at >= last_seen:
-            new_rank = rank_after_hit(rank_score, hit_score, last_seen, seen_at)
-            new_seen = seen_at
-            retired_at = None
-        else:
-            new_rank = max(rank_score, hit_score)
-            new_seen = last_seen
-            retired_at = row[3]
-
-        cur.execute(
-            """
-            UPDATE guiding_trends
-            SET aliases = %s,
-                rank_score = %s,
-                last_seen_at = %s,
-                last_ranked_at = %s,
-                retired_at = %s
-            WHERE query = %s
-            """,
-            (aliases, new_rank, new_seen, max(seen_at, last_seen), retired_at, query),
-        )
-
-    def decay_and_retire_guiding_trends(self, now: datetime | None = None) -> int:
-        """Decay live ranks and retire phrases that have gone quiet."""
-        moment = now or datetime.now(tz=UTC)
-        retired = 0
-        with self.connect() as conn, conn.cursor() as cur:
+            if cur.fetchone() is not None:
+                return
             cur.execute(
                 """
-                SELECT query, rank_score, last_seen_at
+                SELECT rank_score, last_seen_at, aliases, retired_at
                 FROM guiding_trends
-                WHERE retired_at IS NULL
-                """
+                WHERE query = %s
+                FOR UPDATE
+                """,
+                (query,),
             )
-            rows = cur.fetchall()
-            for query, rank_score, last_seen in rows:
-                seen = last_seen if isinstance(last_seen, datetime) else moment
-                if seen.tzinfo is None:
-                    seen = seen.replace(tzinfo=UTC)
-                # Keep the last-hit rank in the row. Current heat is that rank
-                # decayed from last_seen, so a later read cannot decay twice.
-                if should_retire(int(rank_score or 0), seen, moment):
-                    decayed = decay_guiding_trend(int(rank_score or 0), seen, moment)
-                    cur.execute(
-                        """
-                        UPDATE guiding_trends
-                        SET rank_score = %s, last_ranked_at = %s, retired_at = %s
-                        WHERE query = %s
-                        """,
-                        (decayed, moment, moment, query),
-                    )
-                    retired += 1
-                    continue
+            row = cur.fetchone()
+            if row is None:
+                return
+            rank_score, last_seen, stored, retired_at = row
+            aliases = [str(item) for item in (stored or []) if item]
+            if alias_value not in aliases and len(aliases) < MAX_ALIASES:
+                aliases.append(alias_value)
+            # A revived phrase starts from the new heat.
+            previous = 0 if retired_at is not None else int(rank_score or 0)
+            new_rank = rank_after_hit(previous, hit_score, last_seen, seen_at)
+            cur.execute(
+                """
+                UPDATE guiding_trends
+                SET aliases = %s,
+                    rank_score = %s,
+                    last_seen_at = %s,
+                    last_ranked_at = %s,
+                    retired_at = NULL
+                WHERE query = %s
+                """,
+                (aliases, new_rank, max(seen_at, last_seen), seen_at, query),
+            )
+
+    def decay_and_retire_guiding_trends(self, now: datetime | None = None) -> int:
+        """Retire phrases that have gone quiet.
+
+        The row keeps the rank of the last hit. Readers decay it from
+        last_seen_at, so a later read cannot decay it twice.
+        """
+        moment = now or datetime.now(tz=UTC)
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT query, rank_score, last_seen_at FROM guiding_trends WHERE retired_at IS NULL"
+            )
+            quiet = [
+                query
+                for query, rank_score, last_seen in cur.fetchall()
+                if should_retire(int(rank_score or 0), last_seen, moment)
+            ]
+            if quiet:
                 cur.execute(
                     """
                     UPDATE guiding_trends
-                    SET last_ranked_at = %s
-                    WHERE query = %s
+                    SET last_ranked_at = %s, retired_at = %s
+                    WHERE query = ANY(%s) AND retired_at IS NULL
                     """,
-                    (moment, query),
+                    (moment, moment, quiet),
                 )
-        return retired
+        return len(quiet)
 
     def list_top_guiding_trends(self, limit: int = 8) -> list[dict[str, Any]]:
         """The hottest live guiding phrases after decay."""
-        from store_listing.orchestration.guiding_trends import ensure_guiding_trends_backfilled
-
-        try:
-            ensure_guiding_trends_backfilled(self)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Guiding-trend backfill skipped: %s", exc)
+        ensure_guiding_trends_backfilled(self)
         self.decay_and_retire_guiding_trends()
         with self.connect() as conn, conn.cursor() as cur:
+            cur.execute(_CURATION_REJECTED_SQL)
+            rejected = {row[0] for row in cur.fetchall()}
             cur.execute(
                 """
-                SELECT query, rank_score, last_seen_at
+                SELECT query, rank_score, last_seen_at, aliases
                 FROM guiding_trends
                 WHERE retired_at IS NULL
-                ORDER BY rank_score DESC, query
                 """
             )
-            trends = []
-            for query, rank_score, last_seen in cur.fetchall():
-                seen = last_seen if isinstance(last_seen, datetime) else datetime.now(tz=UTC)
-                if seen.tzinfo is None:
-                    seen = seen.replace(tzinfo=UTC)
-                trends.append(
-                    GuidingTrend(
-                        query=str(query),
-                        rank_score=int(rank_score or 0),
-                        last_seen_at=seen,
-                    )
-                )
+            trends = [
+                GuidingTrend(query=str(query), rank_score=int(rank_score), last_seen_at=seen)
+                for query, rank_score, seen, aliases in cur.fetchall()
+                if is_known_phrase(str(query))
+                or (query not in rejected and rejected.isdisjoint(aliases or []))
+            ]
         return [
             {"query": trend.query, "rank_score": trend.rank_score}
             for trend in top_guiding_trends(trends, limit=limit)
@@ -531,21 +515,16 @@ class DatabaseClient:
         query_type: str,
         score: int,
         delta: int,
-        promotion_score: int,
     ) -> None:
         phrase = canonical_guiding_phrase(query, source=source, context=source_seed)
         if phrase is None:
             return
+        heat = signal_heat(phrase, source, query_type, score, delta)
+        if heat == 0:
+            return
         try:
             self.observe_guiding_trend(
-                phrase,
-                hit_score=max(
-                    promotion_score,
-                    guiding_hit_score(source, query_type, score, delta),
-                ),
-                seen_at=datetime.now(tz=UTC),
-                source=source,
-                alias=query,
+                phrase, hit_score=heat, seen_at=datetime.now(tz=UTC), alias=query
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not record guiding trend %r: %s", phrase, exc)

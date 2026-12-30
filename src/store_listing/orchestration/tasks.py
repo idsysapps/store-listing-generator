@@ -5,6 +5,7 @@ from typing import Any
 
 from celery import Celery
 from celery.schedules import crontab
+from celery.signals import worker_ready
 
 from store_listing.ingest.trends import (
     AutocompleteHarvester,
@@ -351,7 +352,11 @@ def _active_seed_keywords(db_client: DatabaseClient) -> list[str]:
         seed.query for seed in db_client.list_active_seeds() if seed.origin != ORIGIN_DISCOVERY
     ]
     loader = getattr(db_client, "list_top_guiding_trends", None)
-    raw = loader() if callable(loader) else []
+    try:
+        raw = loader() if callable(loader) else []
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Guiding trends skipped for this harvest: %s", exc)
+        raw = []
     if isinstance(raw, list):
         for trend in raw:
             query = trend.get("query") if isinstance(trend, dict) else None
@@ -604,13 +609,22 @@ def fetch_discovery_trends() -> dict:
 
 
 @celery_app.task
-def backfill_guiding_trends_task() -> dict:
-    """Fill guiding trends from harvest history already stored. No live APIs."""
+def backfill_guiding_trends_task(force: bool = False) -> dict:
+    """Rebuild guiding trends from harvest history already stored. No live APIs."""
     db_client = DatabaseClient()
-    if db_client.count_guiding_trends() > 0:
-        db_client.decay_and_retire_guiding_trends()
-        return {"status": "success", "skipped": True, "reason": "already populated"}
-    return backfill_guiding_trends(db_client)
+    if force:
+        return backfill_guiding_trends(db_client)
+    rebuilt = ensure_guiding_trends_backfilled(db_client)
+    if rebuilt is not None:
+        return rebuilt
+    db_client.decay_and_retire_guiding_trends()
+    return {"status": "success", "skipped": True, "reason": "already populated"}
+
+
+@worker_ready.connect(weak=False, dispatch_uid="queue-guiding-trend-rebuild")
+def queue_guiding_trend_rebuild(**_kwargs: Any) -> None:
+    """Bring the guiding list up to date when a new worker starts."""
+    backfill_guiding_trends_task.delay()  # type: ignore[attr-defined]
 
 
 _CURATION_MAX_CHAIN = int(os.environ.get("LLM_CURATION_MAX_CHAIN", "10"))

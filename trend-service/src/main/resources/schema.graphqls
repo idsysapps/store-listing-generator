@@ -54,6 +54,24 @@ type PageInfo {
   totalCount: Int!
 }
 
+type GuidingTrendSummary {
+  id: ID!
+  query: String!
+  aliases: [String!]!
+  "Current heat after decay."
+  rankScore: Int!
+  lastHitScore: Int!
+  firstSeenAt: DateTime!
+  lastSeenAt: DateTime!
+  retiredAt: DateTime
+  retired: Boolean!
+}
+
+type GuidingTrendConnection {
+  items: [GuidingTrendSummary!]!
+  pageInfo: PageInfo!
+}
+
 type ActiveSeedSummary {
   id: ID!
   query: String!
@@ -159,6 +177,7 @@ type Query {
   topTrends(limit: Int = 10, hasDesignBriefs: Boolean = false): [TrendSummary!]!
   trendHistory(query: String!, days: Int = 30): [TrendScore!]!
   activeSeeds(tag: String, limit: Int = 50): [ActiveSeedSummary!]!
+  guidingTrends(search: String, includeRetired: Boolean = false, limit: Int = 20, offset: Int = 0): GuidingTrendConnection!
   productTags: [String!]!
   designBriefs(productType: String, batchId: String, silhouette: String, limit: Int = 20): [DesignBriefSummary!]!
 }
