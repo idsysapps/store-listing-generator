@@ -67,6 +67,76 @@ def test_embed_text_drops_product_filler() -> None:
     assert "cat" in text
 
 
+def test_embedding_stays_on_the_cleaned_phrase() -> None:
+    store = FakeStore(
+        promoted=[_row("Funny Cat Shirt, Comfort Colors Tee")],
+        seeds=[_row("funny cat shirt", source="etsy", score=7)],
+    )
+    points = collect_trend_points(store, today=TODAY)
+    assert len(points) == 1
+    point = points[0]
+    assert point.embed_text == point.phrase
+    assert point.phrase == "funny cat"
+    assert point.evidence_note
+    assert point.evidence_note not in point.embed_text
+    assert "etsy" not in point.embed_text
+    assert "amazon" not in point.embed_text
+
+
+class RecordingEmbedder(FakeEmbedder):
+    def __init__(self) -> None:
+        super().__init__()
+        self.texts: list[str] = []
+
+    def embed(self, texts: list[str] | tuple[str, ...]) -> list[list[float]]:
+        self.texts.extend(texts)
+        return super().embed(texts)
+
+
+def test_sync_embeds_the_cleaned_phrase_not_the_evidence_note() -> None:
+    store = FakeStore(promoted=[_row("funny cat shirt")])
+    embedder = RecordingEmbedder()
+    index = FakeTrendIndex()
+    sync_trend_index(store, embedder, index, now=NOW)
+    assert embedder.texts == ["funny cat"]
+    stored = index.payload(TRENDS_ALIAS, point_id_for("funny cat"))
+    assert stored is not None
+    assert stored["embed_text"] == "funny cat"
+    assert stored["evidence_note"]
+    assert stored["evidence_note"] not in stored["embed_text"]
+
+
+def test_trend_payload_stores_source_heat_season_and_evidence_note() -> None:
+    store = FakeStore(
+        seeds=[_row("christmas lights shirt", source="etsy")],
+        guiding=[
+            _row(
+                "christmas lights",
+                source="guiding",
+                query_type="heat",
+                score=5000,
+                on_heatmap=True,
+            )
+        ],
+    )
+    embedder = FakeEmbedder()
+    index = FakeTrendIndex()
+    sync_trend_index(store, embedder, index, now=NOW)
+    stored = index.payload(TRENDS_ALIAS, point_id_for("christmas lights"))
+    assert stored is not None
+    assert "etsy" in stored["source"]
+    assert "guiding" in stored["source"]
+    assert stored["heat"] >= 2800
+    assert stored["season"] == "christmas"
+    note = stored["evidence_note"]
+    assert note
+    assert len(note) <= 120
+    assert "etsy" in note or "guiding" in note
+    assert "christmas" in note
+    stored_phrase = stored["phrase"]
+    assert stored_phrase == "christmas lights"
+
+
 def test_heat_uses_the_guiding_scale() -> None:
     row = TrendIndexRow(
         query="funny cat",

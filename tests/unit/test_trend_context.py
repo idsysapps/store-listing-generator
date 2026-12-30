@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta
 
 from store_listing.orchestration.trend_context import (
+    DEFAULT_LIMIT,
+    DEFAULT_MIN_SIMILARITY,
     TrendHit,
     heat_level,
     retrieve_trend_context,
@@ -30,18 +32,23 @@ def _point(
     last_seen: datetime | None = None,
     season: str | None = None,
     on_heatmap: bool = False,
+    sources: tuple[str, ...] = ("amazon",),
+    evidence_note: str = "",
 ) -> TrendPoint:
     seen = last_seen or NOW
+    source = ", ".join(sources)
+    note = evidence_note or f"seen on {source}; heat {heat}"
     return TrendPoint(
         point_id=phrase,
         phrase=phrase,
         embed_text=phrase,
-        sources=("amazon",),
+        sources=sources,
         heat=heat,
         heat_at=seen,
         last_seen=seen,
         season=season,
         on_heatmap=on_heatmap,
+        evidence_note=note,
     )
 
 
@@ -160,22 +167,22 @@ def test_near_duplicates_of_each_other_are_dropped() -> None:
 def test_returns_a_few_short_phrases_with_a_heat_level() -> None:
     index, embedder = _index_with(
         [
-            _point("funny cat", heat=6000),
-            _point("garden club", heat=1200),
-            _point("dog dad", heat=400),
-            _point("bird watching", heat=900),
+            _point("funny dog", heat=6000),
+            _point("funny hamster", heat=1200),
+            _point("funny kitten", heat=400),
+            _point("funny bird", heat=900),
         ]
     )
     hits = retrieve_trend_context(
-        "weekend hobby",
+        "funny cat",
         embedder=embedder,
         index=index,
         now=NOW,
         today=TODAY,
         min_similarity=0.0,
-        limit=3,
+        limit=2,
     )
-    assert 1 <= len(hits) <= 3
+    assert 1 <= len(hits) <= 2
     for hit in hits:
         assert isinstance(hit, TrendHit)
         assert hit.heat_level in {"high", "medium", "low"}
@@ -186,3 +193,78 @@ def test_heat_level_bands() -> None:
     assert heat_level(6000) == "high"
     assert heat_level(1500) == "medium"
     assert heat_level(200) == "low"
+
+
+def test_default_match_is_stricter_and_returns_fewer_hits() -> None:
+    assert DEFAULT_LIMIT < 3
+    assert DEFAULT_MIN_SIMILARITY > 0.35
+    index, embedder = _index_with(
+        [
+            _point("funny dog"),
+            _point("funny hamster"),
+            _point("funny kitten"),
+            _point("cat mom"),
+        ]
+    )
+    hits = retrieve_trend_context(
+        "funny cat",
+        embedder=embedder,
+        index=index,
+        now=NOW,
+        today=TODAY,
+    )
+    assert len(hits) <= DEFAULT_LIMIT
+    phrases = [hit.phrase for hit in hits]
+    assert "cat mom" not in phrases
+
+
+def test_off_topic_hits_are_dropped() -> None:
+    index, embedder = _index_with(
+        [
+            _point("funny dog"),
+            _point("garden club"),
+            _point("taylor swift"),
+        ]
+    )
+    hits = retrieve_trend_context(
+        "funny cat",
+        embedder=embedder,
+        index=index,
+        now=NOW,
+        today=TODAY,
+        min_similarity=0.0,
+    )
+    phrases = [hit.phrase for hit in hits]
+    assert "funny dog" in phrases
+    assert "garden club" not in phrases
+    assert "taylor swift" not in phrases
+
+
+def test_hits_include_source_heat_season_and_evidence_note() -> None:
+    index, embedder = _index_with(
+        [
+            _point(
+                "funny dog",
+                heat=5000,
+                season="new_years_eve",
+                sources=("etsy", "guiding"),
+                evidence_note="seen on etsy, guiding; heat 5000; season new_years_eve",
+            )
+        ]
+    )
+    hits = retrieve_trend_context(
+        "funny cat",
+        embedder=embedder,
+        index=index,
+        now=NOW,
+        today=TODAY,
+        min_similarity=0.0,
+    )
+    assert hits
+    hit = hits[0]
+    assert hit.phrase == "funny dog"
+    assert "etsy" in hit.source
+    assert hit.heat_level == "high"
+    assert hit.season == "new_years_eve"
+    assert "new_years_eve" in hit.evidence_note
+    assert "etsy" in hit.evidence_note

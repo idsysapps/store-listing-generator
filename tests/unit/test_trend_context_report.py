@@ -17,32 +17,39 @@ from store_listing.orchestration.trend_index import FakeEmbedder, FakeTrendIndex
 NOW = datetime(2026, 12, 30, 12, 0, tzinfo=UTC)
 
 
-def test_render_context_lists_phrases_and_heat() -> None:
-    text = render_context(
-        "funny cat",
-        [
-            TrendHit(
-                phrase="cat mom", heat_level="high", similarity=0.8, decayed_heat=4000, score=0.7
-            )
-        ],
+def _hit(
+    phrase: str = "cat mom",
+    *,
+    heat_level: str = "high",
+    season: str | None = "christmas",
+    source: str = "etsy",
+    evidence_note: str = "seen on etsy; heat 4000; season christmas",
+) -> TrendHit:
+    return TrendHit(
+        phrase=phrase,
+        heat_level=heat_level,
+        similarity=0.8,
+        decayed_heat=4000,
+        score=0.7,
+        source=source,
+        season=season,
+        evidence_note=evidence_note,
     )
+
+
+def test_render_context_lists_phrases_and_heat() -> None:
+    text = render_context("funny cat", [_hit()])
     assert "funny cat" in text
     assert "cat mom" in text
     assert "high" in text
+    assert "christmas" in text
+    assert "seen on etsy" in text
 
 
 def test_paired_prompts_add_context_only_on_one_side() -> None:
     without_context, with_context = paired_eval_prompts(
         seed_query="funny cat",
-        related=[
-            TrendHit(
-                phrase="cat mom",
-                heat_level="high",
-                similarity=0.8,
-                decayed_heat=4000,
-                score=0.7,
-            )
-        ],
+        related=[_hit()],
         today=NOW.date(),
     )
     without_user = without_context[1]["content"]
@@ -53,6 +60,23 @@ def test_paired_prompts_add_context_only_on_one_side() -> None:
         "never to copy" in with_context[0]["content"].lower()
         or "do not copy" in with_context[0]["content"].lower()
     )
+
+
+def test_eval_prompt_gives_a_labeled_note_for_each_hit() -> None:
+    _without_context, with_context = paired_eval_prompts(
+        seed_query="funny cat",
+        related=[_hit()],
+        today=NOW.date(),
+    )
+    user = with_context[1]["content"]
+    system = with_context[0]["content"].lower()
+    assert '"phrase": "cat mom"' in user or '"phrase":"cat mom"' in user
+    assert "high" in user
+    assert "christmas" in user
+    assert "seen on etsy" in user
+    assert "evidence" in user.lower()
+    assert "treat" in system and "evidence" in system
+    assert "do not copy" in system or "never copy" in system
 
 
 def test_copies_listing_title_detects_a_long_etsy_phrase() -> None:
@@ -108,6 +132,7 @@ def test_report_prints_retrieved_context_for_current_seeds() -> None:
         last_seen=NOW,
         season=None,
         on_heatmap=False,
+        evidence_note="seen on etsy; heat 4000; evergreen",
     )
     index.upsert_vectors("trends", [point], embedder.embed(["cat mom"]))
 

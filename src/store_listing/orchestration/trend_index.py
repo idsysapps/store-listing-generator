@@ -103,6 +103,7 @@ class TrendPoint:
     last_seen: datetime
     season: str | None
     on_heatmap: bool
+    evidence_note: str = ""
 
 
 @dataclass(frozen=True)
@@ -215,6 +216,26 @@ def embed_text(raw: str) -> str:
     return index_phrase(raw) or _drop_filler(_clean(html.unescape(raw or "")))
 
 
+def evidence_note_for(
+    *,
+    sources: tuple[str, ...],
+    heat: int,
+    season: str | None,
+    on_heatmap: bool,
+) -> str:
+    """A short note describing where a phrase was seen and how hot it is."""
+    source = ", ".join(sources) if sources else "unknown"
+    season_label = season or "evergreen"
+    note = f"seen on {source}; heat {heat}; {season_label}"
+    if on_heatmap:
+        note += "; live heatmap"
+    return note
+
+
+def source_label(sources: tuple[str, ...]) -> str:
+    return ", ".join(sources)
+
+
 def heat_for_row(row: TrendIndexRow) -> int:
     """Heat on the guiding scale, or the stored promotion score as a fallback."""
     if row.source == "guiding":
@@ -278,6 +299,12 @@ def collect_trend_points(store: TrendIndexStore, today: date) -> list[TrendPoint
             last_seen=data["last_seen"],
             season=data["season"],
             on_heatmap=bool(data["on_heatmap"]),
+            evidence_note=evidence_note_for(
+                sources=tuple(sorted(data["sources"])),
+                heat=int(data["heat"]),
+                season=data["season"],
+                on_heatmap=bool(data["on_heatmap"]),
+            ),
         )
         for phrase, data in merged.items()
     ]
@@ -308,6 +335,7 @@ def collect_brief_points(store: TrendIndexStore) -> list[BriefPoint]:
 def trend_payload(point: TrendPoint) -> dict[str, Any]:
     return {
         "phrase": point.phrase,
+        "source": source_label(point.sources),
         "sources": list(point.sources),
         "heat": point.heat,
         "heat_at": point.heat_at.isoformat(),
@@ -315,6 +343,13 @@ def trend_payload(point: TrendPoint) -> dict[str, Any]:
         "last_seen_ts": int(point.last_seen.timestamp()),
         "season": point.season or "",
         "on_heatmap": point.on_heatmap,
+        "evidence_note": point.evidence_note
+        or evidence_note_for(
+            sources=point.sources,
+            heat=point.heat,
+            season=point.season,
+            on_heatmap=point.on_heatmap,
+        ),
         "embed_text": point.embed_text,
         "kind": "trend",
     }
@@ -496,16 +531,30 @@ def trend_point_from_payload(point_id: str, payload: dict[str, Any]) -> TrendPoi
     if season == "":
         season = None
     sources = tuple(str(item) for item in payload.get("sources") or ())
+    if not sources and payload.get("source"):
+        sources = tuple(
+            part.strip() for part in str(payload.get("source")).split(",") if part.strip()
+        )
+    heat = int(payload.get("heat") or 0)
+    on_heatmap = bool(payload.get("on_heatmap"))
+    season_value = None if season is None else str(season)
+    note = str(payload.get("evidence_note") or "") or evidence_note_for(
+        sources=sources,
+        heat=heat,
+        season=season_value,
+        on_heatmap=on_heatmap,
+    )
     return TrendPoint(
         point_id=point_id,
         phrase=str(payload.get("phrase") or ""),
         embed_text=str(payload.get("embed_text") or payload.get("phrase") or ""),
         sources=sources,
-        heat=int(payload.get("heat") or 0),
+        heat=heat,
         heat_at=_aware(heat_at),
         last_seen=_aware(last_seen),
-        season=None if season is None else str(season),
-        on_heatmap=bool(payload.get("on_heatmap")),
+        season=season_value,
+        on_heatmap=on_heatmap,
+        evidence_note=note,
     )
 
 

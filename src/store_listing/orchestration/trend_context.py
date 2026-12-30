@@ -7,8 +7,13 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Final
 
+from store_listing.orchestration.brand_guard import licensed_brand
 from store_listing.orchestration.context_seeds import get_upcoming_events
-from store_listing.orchestration.guiding_trends import decay_guiding_trend
+from store_listing.orchestration.guiding_trends import (
+    _blocked,
+    _noisy_phrase,
+    decay_guiding_trend,
+)
 from store_listing.orchestration.holiday_match import query_out_of_season
 from store_listing.orchestration.trend_index import (
     STALE_DAYS,
@@ -16,15 +21,18 @@ from store_listing.orchestration.trend_index import (
     TrendIndex,
     TrendPoint,
     embed_text,
+    evidence_note_for,
+    source_label,
 )
 
-DEFAULT_LIMIT: Final[int] = 3
-DEFAULT_MIN_SIMILARITY: Final[float] = 0.35
+DEFAULT_LIMIT: Final[int] = 2
+DEFAULT_MIN_SIMILARITY: Final[float] = 0.55
 SEARCH_LIMIT: Final[int] = 20
 NEAR_DUPLICATE: Final[float] = 0.92
 RELEVANCE_WEIGHT: Final[float] = 0.7
 HEAT_WEIGHT: Final[float] = 0.3
 HEAT_FULL: Final[int] = 8000
+OFF_TOPIC_WITHOUT_OVERLAP: Final[float] = 0.62
 
 
 @dataclass(frozen=True)
@@ -34,6 +42,9 @@ class TrendHit:
     similarity: float
     decayed_heat: int
     score: float
+    source: str = ""
+    season: str | None = None
+    evidence_note: str = ""
 
 
 def heat_level(heat: int) -> str:
@@ -47,6 +58,15 @@ def heat_level(heat: int) -> str:
 def _core_words(phrase: str) -> frozenset[str]:
     words = [word.removesuffix("s") for word in re.findall(r"[a-z0-9]+", phrase.lower())]
     return frozenset(word for word in words if len(word) > 1)
+
+
+def hit_is_off_topic(query: str, phrase: str, similarity: float) -> bool:
+    """Whether a retrieved phrase is unusable or unrelated to the query."""
+    if not phrase or _blocked(phrase) or _noisy_phrase(phrase) or licensed_brand(phrase):
+        return True
+    if _core_words(query) & _core_words(phrase):
+        return False
+    return similarity < OFF_TOPIC_WITHOUT_OVERLAP
 
 
 def phrases_are_near_duplicates(left: str, right: str) -> bool:
@@ -107,9 +127,17 @@ def retrieve_trend_context(
             continue
         if phrases_are_near_duplicates(cleaned, point.phrase):
             continue
+        if hit_is_off_topic(cleaned, point.phrase, similarity):
+            continue
         decayed = decay_guiding_trend(point.heat, point.heat_at, now)
         blended = (RELEVANCE_WEIGHT * similarity) + (
             HEAT_WEIGHT * (min(decayed, HEAT_FULL) / HEAT_FULL)
+        )
+        note = point.evidence_note or evidence_note_for(
+            sources=point.sources,
+            heat=point.heat,
+            season=point.season,
+            on_heatmap=point.on_heatmap,
         )
         ranked.append(
             TrendHit(
@@ -118,6 +146,9 @@ def retrieve_trend_context(
                 similarity=similarity,
                 decayed_heat=decayed,
                 score=blended,
+                source=source_label(point.sources),
+                season=point.season,
+                evidence_note=note,
             )
         )
     ranked.sort(key=lambda hit: hit.score, reverse=True)

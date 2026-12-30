@@ -34,10 +34,26 @@ logger = logging.getLogger(__name__)
 Printer = Callable[[str], None]
 
 
+def labeled_hit(hit: TrendHit) -> dict[str, str]:
+    """One retrieved hit as a labeled evidence note for the eval prompt."""
+    return {
+        "phrase": hit.phrase,
+        "heat": hit.heat_level,
+        "season": hit.season or "evergreen",
+        "evidence": hit.evidence_note,
+    }
+
+
 def render_context(seed_query: str, hits: Sequence[TrendHit]) -> str:
     if not hits:
         return f"{seed_query}: (no related phrases)"
-    parts = [f"{hit.phrase} [{hit.heat_level}]" for hit in hits]
+    parts = [
+        (
+            f"{hit.phrase} [heat={hit.heat_level}; "
+            f"season={hit.season or 'evergreen'}; evidence={hit.evidence_note}]"
+        )
+        for hit in hits
+    ]
     return f"{seed_query}: " + "; ".join(parts)
 
 
@@ -81,13 +97,12 @@ def paired_eval_prompts(
     )
     without_context = build_brief_prompt([seed], [], today)
     with_payload = json.loads(without_context[1]["content"])
-    with_payload["related_trends"] = [
-        {"phrase": hit.phrase, "heat_level": hit.heat_level} for hit in related
-    ]
+    with_payload["related_trends"] = [labeled_hit(hit) for hit in related]
     system = (
         without_context[0]["content"]
-        + "\nRELATED TRENDS: related_trends are evidence of audience and demand. "
-        "Treat them as context. Do not copy their wording onto the shirt."
+        + "\nRELATED TRENDS: each related_trends item is a labeled evidence note "
+        "with phrase, heat, season, and evidence. Treat those notes as evidence "
+        "of audience and demand. Do not copy their wording onto the shirt."
     )
     with_context = [
         {"role": "system", "content": system},
@@ -158,18 +173,17 @@ def run_report(
         without_prompt = build_brief_prompt(sample, [], moment.date())
         payload = json.loads(without_prompt[1]["content"])
         payload["related_trends_by_seed"] = {
-            str(seed.query): [
-                {"phrase": hit.phrase, "heat_level": hit.heat_level}
-                for hit in contexts.get(str(seed.query), [])
-            ]
+            str(seed.query): [labeled_hit(hit) for hit in contexts.get(str(seed.query), [])]
             for seed in sample
         }
         with_prompt = [
             {
                 "role": "system",
                 "content": without_prompt[0]["content"]
-                + "\nRELATED TRENDS: related_trends_by_seed is evidence of audience "
-                "and demand. Treat it as context. Do not copy its wording onto the shirt.",
+                + "\nRELATED TRENDS: each related_trends_by_seed item is a labeled "
+                "evidence note with phrase, heat, season, and evidence. Treat those "
+                "notes as evidence of audience and demand. Do not copy their wording "
+                "onto the shirt.",
             },
             {"role": "user", "content": json.dumps(payload, indent=2)},
         ]

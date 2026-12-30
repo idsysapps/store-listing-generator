@@ -40,6 +40,7 @@ def test_qdrant_round_trip_returns_a_related_phrase() -> None:
         last_seen=NOW,
         season=None,
         on_heatmap=True,
+        evidence_note="seen on amazon; heat 4000; evergreen; live heatmap",
     )
     index.replace_collection("trends", [point], embedder.embed(["funny cat"]))
     hits = retrieve_trend_context(
