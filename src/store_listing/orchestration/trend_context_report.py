@@ -35,12 +35,12 @@ Printer = Callable[[str], None]
 
 
 def labeled_hit(hit: TrendHit) -> dict[str, str]:
-    """One retrieved hit as a labeled evidence note for the eval prompt."""
+    """One retrieved hit as demand-evidence notes for the eval prompt."""
     return {
-        "phrase": hit.phrase,
+        "audience": hit.audience_note,
+        "scene": hit.scene_note,
         "heat": hit.heat_level,
         "season": hit.season or "evergreen",
-        "evidence": hit.evidence_note,
     }
 
 
@@ -49,8 +49,8 @@ def render_context(seed_query: str, hits: Sequence[TrendHit]) -> str:
         return f"{seed_query}: (no related phrases)"
     parts = [
         (
-            f"{hit.phrase} [heat={hit.heat_level}; "
-            f"season={hit.season or 'evergreen'}; evidence={hit.evidence_note}]"
+            f"{hit.audience_note} / {hit.scene_note} "
+            f"[heat={hit.heat_level}; season={hit.season or 'evergreen'}]"
         )
         for hit in hits
     ]
@@ -83,6 +83,7 @@ def paired_eval_prompts(
     seed_query: str,
     related: Sequence[TrendHit],
     today: date,
+    avoid_concepts: Sequence[str] = (),
 ) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
     """Eval-only prompts. Production brief generation is left unchanged."""
     seed = BriefableCandidate(
@@ -95,14 +96,14 @@ def paired_eval_prompts(
         promotion_score=0,
         product_tags=["dtf_apparel"],
     )
-    without_context = build_brief_prompt([seed], [], today)
+    without_context = build_brief_prompt([seed], [], today, recent_concepts=list(avoid_concepts))
     with_payload = json.loads(without_context[1]["content"])
     with_payload["related_trends"] = [labeled_hit(hit) for hit in related]
     system = (
         without_context[0]["content"]
-        + "\nRELATED TRENDS: each related_trends item is a labeled evidence note "
-        "with phrase, heat, season, and evidence. Treat those notes as evidence "
-        "of audience and demand. Do not copy their wording onto the shirt."
+        + "\nRELATED TRENDS: audience and scene notes are demand evidence only. "
+        "Do not copy their wording onto the shirt. Past briefs in "
+        "concepts_to_avoid are scenes to avoid, not wording to reuse."
     )
     with_context = [
         {"role": "system", "content": system},
@@ -163,14 +164,23 @@ def run_report(
         related = []
         for seed in sample:
             related.extend(contexts.get(str(seed.query), []))
+        avoid_concepts = [
+            row.concept
+            for row in store.list_non_personal_briefs_for_index()
+            if getattr(row, "concept", "")
+        ][:12]
         without_prompt, with_prompt = paired_eval_prompts(
             seed_query=str(sample[0].query),
-            related=related[:3],
+            related=related[:2],
             today=moment.date(),
+            avoid_concepts=avoid_concepts,
         )
         # Rebuild prompts from the real candidate list so the batch matches
         # production shape, then attach context only on the second call.
-        without_prompt = build_brief_prompt(sample, [], moment.date())
+        # Past briefs stay concepts to avoid on both sides.
+        without_prompt = build_brief_prompt(
+            sample, [], moment.date(), recent_concepts=avoid_concepts
+        )
         payload = json.loads(without_prompt[1]["content"])
         payload["related_trends_by_seed"] = {
             str(seed.query): [labeled_hit(hit) for hit in contexts.get(str(seed.query), [])]
@@ -180,10 +190,9 @@ def run_report(
             {
                 "role": "system",
                 "content": without_prompt[0]["content"]
-                + "\nRELATED TRENDS: each related_trends_by_seed item is a labeled "
-                "evidence note with phrase, heat, season, and evidence. Treat those "
-                "notes as evidence of audience and demand. Do not copy their wording "
-                "onto the shirt.",
+                + "\nRELATED TRENDS: audience and scene notes are demand evidence "
+                "only. Do not copy their wording onto the shirt. Past briefs in "
+                "concepts_to_avoid are scenes to avoid, not wording to reuse.",
             },
             {"role": "user", "content": json.dumps(payload, indent=2)},
         ]

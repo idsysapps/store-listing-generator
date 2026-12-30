@@ -24,6 +24,8 @@ def _hit(
     season: str | None = "christmas",
     source: str = "etsy",
     evidence_note: str = "seen on etsy; heat 4000; season christmas",
+    audience_note: str = "etsy shoppers looking for cat mom",
+    scene_note: str = "a cat mom scene",
 ) -> TrendHit:
     return TrendHit(
         phrase=phrase,
@@ -34,16 +36,18 @@ def _hit(
         source=source,
         season=season,
         evidence_note=evidence_note,
+        audience_note=audience_note,
+        scene_note=scene_note,
     )
 
 
 def test_render_context_lists_phrases_and_heat() -> None:
     text = render_context("funny cat", [_hit()])
     assert "funny cat" in text
-    assert "cat mom" in text
+    assert "etsy shoppers looking for cat mom" in text
+    assert "a cat mom scene" in text
     assert "high" in text
     assert "christmas" in text
-    assert "seen on etsy" in text
 
 
 def test_paired_prompts_add_context_only_on_one_side() -> None:
@@ -67,16 +71,20 @@ def test_eval_prompt_gives_a_labeled_note_for_each_hit() -> None:
         seed_query="funny cat",
         related=[_hit()],
         today=NOW.date(),
+        avoid_concepts=["A sleepy cat in a Santa hat"],
     )
     user = with_context[1]["content"]
     system = with_context[0]["content"].lower()
-    assert '"phrase": "cat mom"' in user or '"phrase":"cat mom"' in user
+    assert "etsy shoppers looking for cat mom" in user
+    assert "a cat mom scene" in user
     assert "high" in user
     assert "christmas" in user
-    assert "seen on etsy" in user
-    assert "evidence" in user.lower()
-    assert "treat" in system and "evidence" in system
+    assert "A sleepy cat in a Santa hat" in user
+    assert "concepts_to_avoid" in user
+    assert "demand evidence" in system
     assert "do not copy" in system or "never copy" in system
+    related_block = user.split("related_trends", 1)[-1]
+    assert "A sleepy cat in a Santa hat" not in related_block.split("concepts_to_avoid", 1)[0]
 
 
 def test_copies_listing_title_detects_a_long_etsy_phrase() -> None:
@@ -133,6 +141,8 @@ def test_report_prints_retrieved_context_for_current_seeds() -> None:
         season=None,
         on_heatmap=False,
         evidence_note="seen on etsy; heat 4000; evergreen",
+        audience_note="etsy shoppers looking for cat mom",
+        scene_note="a cat mom scene",
     )
     index.upsert_vectors("trends", [point], embedder.embed(["cat mom"]))
 

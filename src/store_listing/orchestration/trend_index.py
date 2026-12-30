@@ -104,6 +104,8 @@ class TrendPoint:
     season: str | None
     on_heatmap: bool
     evidence_note: str = ""
+    audience_note: str = ""
+    scene_note: str = ""
 
 
 @dataclass(frozen=True)
@@ -236,6 +238,41 @@ def source_label(sources: tuple[str, ...]) -> str:
     return ", ".join(sources)
 
 
+NOTE_LIMIT: Final[int] = 80
+
+
+def _safe_topic(phrase: str) -> str | None:
+    """The cleaned topic used in stored notes, or None when it is unusable."""
+    topic = index_phrase(phrase) or phrase.strip().lower()
+    if not topic or _blocked(topic) or _noisy_phrase(topic):
+        return None
+    return topic
+
+
+def _clip_note(text: str) -> str:
+    clipped = _SPACE_RE.sub(" ", text).strip()
+    if len(clipped) <= NOTE_LIMIT:
+        return clipped
+    return clipped[: NOTE_LIMIT - 1].rstrip() + "…"
+
+
+def audience_note_for(*, phrase: str, sources: tuple[str, ...]) -> str:
+    """A short note about who is looking for this topic."""
+    topic = _safe_topic(phrase)
+    if topic is None:
+        return ""
+    source = source_label(sources) or "search"
+    return _clip_note(f"{source} shoppers looking for {topic}")
+
+
+def scene_note_for(*, phrase: str) -> str:
+    """A short scene note derived from the cleaned phrase, not a listing title."""
+    topic = _safe_topic(phrase)
+    if topic is None:
+        return ""
+    return _clip_note(f"a {topic} scene")
+
+
 def heat_for_row(row: TrendIndexRow) -> int:
     """Heat on the guiding scale, or the stored promotion score as a fallback."""
     if row.source == "guiding":
@@ -305,8 +342,15 @@ def collect_trend_points(store: TrendIndexStore, today: date) -> list[TrendPoint
                 season=data["season"],
                 on_heatmap=bool(data["on_heatmap"]),
             ),
+            audience_note=audience_note_for(
+                phrase=phrase,
+                sources=tuple(sorted(data["sources"])),
+            ),
+            scene_note=scene_note_for(phrase=phrase),
         )
         for phrase, data in merged.items()
+        if audience_note_for(phrase=phrase, sources=tuple(sorted(data["sources"])))
+        and scene_note_for(phrase=phrase)
     ]
     points.sort(key=lambda point: point.phrase)
     return points
@@ -350,6 +394,9 @@ def trend_payload(point: TrendPoint) -> dict[str, Any]:
             season=point.season,
             on_heatmap=point.on_heatmap,
         ),
+        "audience_note": point.audience_note
+        or audience_note_for(phrase=point.phrase, sources=point.sources),
+        "scene_note": point.scene_note or scene_note_for(phrase=point.phrase),
         "embed_text": point.embed_text,
         "kind": "trend",
     }
@@ -555,6 +602,10 @@ def trend_point_from_payload(point_id: str, payload: dict[str, Any]) -> TrendPoi
         season=season_value,
         on_heatmap=on_heatmap,
         evidence_note=note,
+        audience_note=str(payload.get("audience_note") or "")
+        or audience_note_for(phrase=str(payload.get("phrase") or ""), sources=sources),
+        scene_note=str(payload.get("scene_note") or "")
+        or scene_note_for(phrase=str(payload.get("phrase") or "")),
     )
 
 

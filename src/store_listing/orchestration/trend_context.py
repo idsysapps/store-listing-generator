@@ -20,8 +20,10 @@ from store_listing.orchestration.trend_index import (
     Embedder,
     TrendIndex,
     TrendPoint,
+    audience_note_for,
     embed_text,
     evidence_note_for,
+    scene_note_for,
     source_label,
 )
 
@@ -45,6 +47,8 @@ class TrendHit:
     source: str = ""
     season: str | None = None
     evidence_note: str = ""
+    audience_note: str = ""
+    scene_note: str = ""
 
 
 def heat_level(heat: int) -> str:
@@ -139,6 +143,19 @@ def retrieve_trend_context(
             season=point.season,
             on_heatmap=point.on_heatmap,
         )
+        audience = point.audience_note or audience_note_for(
+            phrase=point.phrase, sources=point.sources
+        )
+        scene = point.scene_note or scene_note_for(phrase=point.phrase)
+        if not audience or not scene:
+            continue
+        if (
+            licensed_brand(audience)
+            or licensed_brand(scene)
+            or _blocked(audience)
+            or _blocked(scene)
+        ):
+            continue
         ranked.append(
             TrendHit(
                 phrase=point.phrase,
@@ -149,6 +166,8 @@ def retrieve_trend_context(
                 source=source_label(point.sources),
                 season=point.season,
                 evidence_note=note,
+                audience_note=audience,
+                scene_note=scene,
             )
         )
     ranked.sort(key=lambda hit: hit.score, reverse=True)

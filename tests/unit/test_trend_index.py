@@ -137,6 +137,57 @@ def test_trend_payload_stores_source_heat_season_and_evidence_note() -> None:
     assert stored_phrase == "christmas lights"
 
 
+def test_payload_stores_short_audience_and_scene_notes() -> None:
+    store = FakeStore(
+        promoted=[
+            _row(
+                "Golden Retriever Mom Shirt, Comfort Colors Tee, Gift for Dog Lover",
+                source="etsy",
+            )
+        ]
+    )
+    points = collect_trend_points(store, today=TODAY)
+    assert len(points) == 1
+    point = points[0]
+    assert point.embed_text == point.phrase
+    assert point.audience_note
+    assert point.scene_note
+    assert len(point.audience_note) <= 80
+    assert len(point.scene_note) <= 80
+    assert point.audience_note not in point.embed_text
+    assert point.scene_note not in point.embed_text
+    joined = f"{point.audience_note} {point.scene_note}".lower()
+    assert "comfort colors" not in joined
+    assert "gift for dog lover" not in joined
+    assert "golden retriever mom shirt, comfort colors" not in joined
+
+    embedder = FakeEmbedder()
+    index = FakeTrendIndex()
+    sync_trend_index(store, embedder, index, now=NOW)
+    stored = index.payload(TRENDS_ALIAS, point.point_id)
+    assert stored is not None
+    assert stored["audience_note"] == point.audience_note
+    assert stored["scene_note"] == point.scene_note
+    assert stored["embed_text"] == point.phrase
+
+
+def test_celebrity_names_and_blocked_brands_are_not_stored() -> None:
+    store = FakeStore(
+        promoted=[
+            _row("taylor swift concert shirt"),
+            _row("disney halloween shirt"),
+            _row("funny cat shirt"),
+        ]
+    )
+    points = collect_trend_points(store, today=TODAY)
+    phrases = [point.phrase for point in points]
+    assert phrases == ["funny cat"]
+    for point in points:
+        blob = f"{point.phrase} {point.audience_note} {point.scene_note}".lower()
+        assert "taylor swift" not in blob
+        assert "disney" not in blob
+
+
 def test_heat_uses_the_guiding_scale() -> None:
     row = TrendIndexRow(
         query="funny cat",

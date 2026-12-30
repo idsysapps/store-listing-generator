@@ -34,6 +34,8 @@ def _point(
     on_heatmap: bool = False,
     sources: tuple[str, ...] = ("amazon",),
     evidence_note: str = "",
+    audience_note: str = "",
+    scene_note: str = "",
 ) -> TrendPoint:
     seen = last_seen or NOW
     source = ", ".join(sources)
@@ -49,6 +51,8 @@ def _point(
         season=season,
         on_heatmap=on_heatmap,
         evidence_note=note,
+        audience_note=audience_note or f"{source} shoppers looking for {phrase}",
+        scene_note=scene_note or f"a {phrase} scene",
     )
 
 
@@ -238,6 +242,32 @@ def test_off_topic_hits_are_dropped() -> None:
     assert "funny dog" in phrases
     assert "garden club" not in phrases
     assert "taylor swift" not in phrases
+
+
+def test_retrieval_returns_one_or_two_on_topic_notes() -> None:
+    index, embedder = _index_with(
+        [
+            _point("funny dog", heat=5000, season="new_years_eve"),
+            _point("funny hamster", heat=4000),
+            _point("funny kitten", heat=3500),
+            _point("garden club"),
+        ]
+    )
+    hits = retrieve_trend_context(
+        "funny cat",
+        embedder=embedder,
+        index=index,
+        now=NOW,
+        today=TODAY,
+    )
+    assert 1 <= len(hits) <= 2
+    for hit in hits:
+        assert hit.audience_note
+        assert hit.scene_note
+        assert hit.heat_level in {"high", "medium", "low"}
+        assert hit.season in {None, "new_years_eve"}
+        assert "garden club" not in hit.audience_note
+        assert "garden club" not in hit.scene_note
 
 
 def test_hits_include_source_heat_season_and_evidence_note() -> None:
