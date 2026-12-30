@@ -40,6 +40,7 @@ from store_listing.orchestration.promotion import (
     ensure_seed_pool_rescored,
     select_briefable_seeds,
 )
+from store_listing.orchestration.trend_index import BriefIndexRow, TrendIndexRow
 
 from .schemas import QueryType, TrendHarvestRequest, TrendResult
 
@@ -278,6 +279,110 @@ class DatabaseClient:
                 """
             )
             return {row[0]: row[1] for row in cur.fetchall()}
+
+    def list_promoted_candidates_for_index(self) -> list[TrendIndexRow]:
+        from store_listing.orchestration.trend_index import TrendIndexRow
+
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT query, source, COALESCE(query_type, 'search'), COALESCE(score, 0),
+                       COALESCE(delta, 0), promotion_score,
+                       COALESCE(promoted_at, discovered_at, CURRENT_TIMESTAMP)
+                FROM seed_candidates
+                WHERE status = 'promoted'
+                """
+            )
+            return [
+                TrendIndexRow(
+                    query=str(row[0]),
+                    source=str(row[1]),
+                    query_type=str(row[2]),
+                    score=int(row[3] or 0),
+                    delta=int(row[4] or 0),
+                    promotion_score=int(row[5] or 0),
+                    seen_at=row[6],
+                )
+                for row in cur.fetchall()
+            ]
+
+    def list_active_seeds_for_index(self) -> list[TrendIndexRow]:
+        from store_listing.orchestration.trend_index import TrendIndexRow
+
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT a.query,
+                       COALESCE(sc.source, a.origin, 'trend'),
+                       COALESCE(sc.query_type, 'inject'),
+                       COALESCE(sc.score, 0),
+                       COALESCE(sc.delta, 0),
+                       a.promotion_score,
+                       COALESCE(a.added_at, CURRENT_TIMESTAMP)
+                FROM active_seeds a
+                LEFT JOIN seed_candidates sc ON sc.id = a.promoted_from_candidate_id
+                WHERE a.archived_at IS NULL
+                """
+            )
+            return [
+                TrendIndexRow(
+                    query=str(row[0]),
+                    source=str(row[1]),
+                    query_type=str(row[2]),
+                    score=int(row[3] or 0),
+                    delta=int(row[4] or 0),
+                    promotion_score=int(row[5] or 0),
+                    seen_at=row[6],
+                )
+                for row in cur.fetchall()
+            ]
+
+    def list_live_guiding_trends_for_index(self) -> list[TrendIndexRow]:
+        from store_listing.orchestration.trend_index import TrendIndexRow
+
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT query, rank_score, last_seen_at
+                FROM guiding_trends
+                WHERE retired_at IS NULL
+                """
+            )
+            return [
+                TrendIndexRow(
+                    query=str(row[0]),
+                    source="guiding",
+                    query_type="heat",
+                    score=int(row[1] or 0),
+                    delta=0,
+                    promotion_score=int(row[1] or 0),
+                    seen_at=row[2],
+                    on_heatmap=True,
+                )
+                for row in cur.fetchall()
+            ]
+
+    def list_non_personal_briefs_for_index(self) -> list[BriefIndexRow]:
+        from store_listing.orchestration.trend_index import BriefIndexRow
+
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, concept, headline_text, created_at, review_status
+                FROM design_briefs
+                WHERE personal_use = FALSE
+                """
+            )
+            return [
+                BriefIndexRow(
+                    brief_id=int(row[0]),
+                    concept=str(row[1] or ""),
+                    headline=None if row[2] is None else str(row[2]),
+                    created_at=row[3],
+                    review_status=None if row[4] is None else str(row[4]),
+                )
+                for row in cur.fetchall()
+            ]
 
     def list_active_seeds(self) -> list[ActiveSeed]:
         with self.connect() as conn, conn.cursor() as cur:

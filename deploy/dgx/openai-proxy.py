@@ -30,6 +30,9 @@ MODEL_ROUTES: dict[str, str] = {
     "qwen38_briefs": "http://localhost:8003",
     # Vision model used to verify the text rendered into a generated image.
     "qwen_vl_ocr": "http://localhost:8003",
+    # Phrase embeddings for the Qdrant trend index.
+    "qwen3_embed": "http://localhost:8004",
+    "Qwen/Qwen3-Embedding-0.6B": "http://localhost:8004",
 }
 
 DEFAULT_MODEL = "qwen38_briefs"

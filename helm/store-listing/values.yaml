@@ -15,6 +15,8 @@ config:
   llmBaseUrl: "https://api.groq.com/openai/v1"
   llmModel: "llama-3.3-70b-versatile"
   llmCurationModel: ""
+  embeddingBaseUrl: ""
+  embeddingModel: "qwen3_embed"
   llmSeedCurationEnabled: "false"
   llmMaxCandidates: "5"
   llmMaxTokens: "4096"
@@ -137,6 +139,21 @@ postgres:
 redis:
   image: registry.access.redhat.com/hi/valkey:latest
   storage: 1Gi
+  persistentVolumeClaim:
+    create: true
+  resources:
+    limits:
+      cpu: 250m
+      memory: 512Mi
+    requests:
+      cpu: 100m
+      memory: 256Mi
+
+# Derived trend index. Disabled until the embedding route is live.
+qdrant:
+  enabled: false
+  image: qdrant/qdrant:v1.21.0-unprivileged
+  storage: 2Gi
   persistentVolumeClaim:
     create: true
   resources:

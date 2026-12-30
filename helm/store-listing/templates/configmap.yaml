@@ -15,6 +15,9 @@ data:
   LLM_BASE_URL: {{ .Values.config.llmBaseUrl | default "https://api.groq.com/openai/v1" | quote }}
   LLM_MODEL: {{ .Values.config.llmModel | default "llama-3.3-70b-versatile" | quote }}
   LLM_CURATION_MODEL: {{ .Values.config.llmCurationModel | default "" | quote }}
+  EMBEDDING_BASE_URL: {{ .Values.config.embeddingBaseUrl | default .Values.config.llmBaseUrl | quote }}
+  EMBEDDING_MODEL: {{ .Values.config.embeddingModel | default "qwen3_embed" | quote }}
+  QDRANT_URL: {{ if .Values.qdrant.enabled }}{{ printf "http://%s:6333" (include "store-listing.qdrant.fullname" .) | quote }}{{ else }}""{{ end }}
   LLM_SEED_CURATION_ENABLED: {{ .Values.config.llmSeedCurationEnabled | default "false" | quote }}
   LLM_MAX_CANDIDATES: {{ .Values.config.llmMaxCandidates | default "10" | quote }}
   LLM_MAX_TOKENS: {{ .Values.config.llmMaxTokens | default "8192" | quote }}
