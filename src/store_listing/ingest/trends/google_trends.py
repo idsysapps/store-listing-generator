@@ -37,6 +37,7 @@ from store_listing.orchestration.promotion import (
     ActiveSeed,
     SeedCandidate,
     compute_novelty_score,
+    ensure_seed_pool_rescored,
     select_briefable_seeds,
 )
 
@@ -46,6 +47,7 @@ logger = logging.getLogger(__name__)
 
 _GUIDING_VERSION_KEY = "guiding_trends_scoring_version"
 _GUIDING_CUTOFF_KEY = "guiding_trends_orphan_cutoff"
+_SEED_POOL_VERSION_KEY = "seed_pool_scoring_version"
 # Queries the curator turned down. A pivot also marks the candidate rejected,
 # so the curation log is what tells the two apart.
 _CURATION_REJECTED_SQL = """
@@ -484,6 +486,7 @@ class DatabaseClient:
     def list_top_guiding_trends(self, limit: int = 8) -> list[dict[str, Any]]:
         """The hottest live guiding phrases after decay."""
         ensure_guiding_trends_backfilled(self)
+        ensure_seed_pool_rescored(self)
         self.decay_and_retire_guiding_trends()
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute(_CURATION_REJECTED_SQL)
@@ -551,7 +554,7 @@ class DatabaseClient:
                     seasonal_window_end = EXCLUDED.seasonal_window_end,
                     promotion_score = EXCLUDED.promotion_score
                 WHERE active_seeds.archived_at IS NOT NULL
-                  AND EXCLUDED.origin = 'calendar'
+                  AND EXCLUDED.origin IN ('calendar', 'evergreen', 'event')
                 RETURNING id
                 """,
                 (query, promotion_score, candidate_id, origin, theme, seasonal_window_end),
@@ -707,6 +710,7 @@ class DatabaseClient:
         self,
         cooldown_days: int | None = None,
         limit: int | None = None,
+        today: date | None = None,
     ) -> list[BriefableCandidate]:
         """Seeds the brief task may use right now.
 
@@ -759,6 +763,7 @@ class DatabaseClient:
             )
             rows = cur.fetchall()
 
+        today = today or datetime.now(tz=UTC).date()
         candidates = [
             BriefableCandidate(
                 active_seed_id=row[0],
@@ -774,15 +779,24 @@ class DatabaseClient:
                 seasonal_window_end=row[10],
             )
             for row in rows
+            if not ActiveSeed(
+                id=row[0],
+                query=row[1],
+                promotion_score=row[6],
+                origin=row[8] or ORIGIN_TREND,
+                theme=row[9],
+                seasonal_window_end=row[10],
+            ).is_unavailable(today)
         ]
         if limit is None:
             return candidates
-        return self._as_brief_mix(candidates, limit)
+        return self._as_brief_mix(candidates, limit, today)
 
     def _as_brief_mix(
         self,
         candidates: list[BriefableCandidate],
         limit: int,
+        today: date | None = None,
     ) -> list[BriefableCandidate]:
         """Reduce the candidate list to the mix the brief task should see."""
         seeds = [
@@ -796,13 +810,18 @@ class DatabaseClient:
             )
             for candidate in candidates
         ]
-        chosen = select_briefable_seeds(seeds, limit=limit)
+        chosen = select_briefable_seeds(seeds, limit=limit, today=today)
         keep = {seed.id for seed in chosen}
         return [candidate for candidate in candidates if candidate.active_seed_id in keep]
 
-    def list_briefable_seed_ids(self, cooldown_days: int | None = None) -> list[int]:
+    def list_briefable_seed_ids(
+        self, cooldown_days: int | None = None, today: date | None = None
+    ) -> list[int]:
         """Ids of the seeds the brief task may use right now."""
-        return [candidate.active_seed_id for candidate in self.list_briefable_seeds(cooldown_days)]
+        return [
+            candidate.active_seed_id
+            for candidate in self.list_briefable_seeds(cooldown_days, today=today)
+        ]
 
     def list_recent_brief_seed_links(
         self, days: int = 14
@@ -1289,6 +1308,63 @@ class DatabaseClient:
                     SET value = EXCLUDED.value, updated_at = NOW()
                 """,
                 (key, value),
+            )
+
+    def seed_pool_scoring_version(self) -> str | None:
+        return self.get_app_setting(_SEED_POOL_VERSION_KEY)
+
+    def set_seed_pool_scoring_version(self, version: str) -> None:
+        self.set_app_setting(_SEED_POOL_VERSION_KEY, version)
+
+    def update_candidate_promotion_score(self, candidate_id: int, promotion_score: int) -> None:
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE seed_candidates
+                SET promotion_score = %s
+                WHERE id = %s AND status = 'pending'
+                """,
+                (promotion_score, candidate_id),
+            )
+
+    def list_active_seeds_for_rescore(self) -> list[dict[str, Any]]:
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT a.id, a.query, a.origin, a.promoted_from_candidate_id,
+                       sc.source, sc.query_type, sc.score, sc.delta, sc.source_seed,
+                       sc.promotion_score
+                FROM active_seeds a
+                LEFT JOIN seed_candidates sc
+                    ON sc.id = a.promoted_from_candidate_id
+                WHERE a.archived_at IS NULL
+                """
+            )
+            return [
+                {
+                    "id": row[0],
+                    "query": row[1],
+                    "origin": row[2] or ORIGIN_TREND,
+                    "candidate_id": row[3],
+                    "source": row[4],
+                    "query_type": row[5],
+                    "score": row[6],
+                    "delta": row[7],
+                    "source_seed": row[8] or "",
+                    "candidate_score": row[9],
+                }
+                for row in cur.fetchall()
+            ]
+
+    def update_active_seed_promotion_score(self, seed_id: int, promotion_score: int) -> None:
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE active_seeds
+                SET promotion_score = %s
+                WHERE id = %s AND archived_at IS NULL
+                """,
+                (promotion_score, seed_id),
             )
 
     def list_briefs_for_reranking(self) -> list[RerankableBrief]:

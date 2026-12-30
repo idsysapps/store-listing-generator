@@ -259,6 +259,43 @@ def test_insert_active_seed_reactivates_an_archived_calendar_seed() -> None:
     assert "calendar" in sql
 
 
+def test_insert_active_seed_reactivates_an_archived_evergreen_seed() -> None:
+    cursor = FakeCursor()
+    cursor.fetchone_value = (8,)
+    with connected_db(cursor) as (db, _conn):
+        result = db.insert_active_seed(
+            query="cat lover shirt",
+            promotion_score=4000,
+            candidate_id=None,
+            origin="evergreen",
+            theme="pets",
+        )
+
+    sql, _params = cursor.executed_params[0]
+    assert result == 8
+    assert "archived_at = NULL" in sql
+    assert "evergreen" in sql
+
+
+def test_insert_active_seed_reactivates_an_archived_holiday_seed() -> None:
+    cursor = FakeCursor()
+    cursor.fetchone_value = (9,)
+    with connected_db(cursor) as (db, _conn):
+        result = db.insert_active_seed(
+            query="christmas family shirt",
+            promotion_score=4000,
+            candidate_id=None,
+            origin="event",
+            theme="christmas",
+            seasonal_window_end=date(2027, 12, 25),
+        )
+
+    sql, _params = cursor.executed_params[0]
+    assert result == 9
+    assert "archived_at = NULL" in sql
+    assert "event" in sql
+
+
 def test_insert_active_seed_stays_where_the_seed_came_from() -> None:
     # The origin tells the pool whether a seed is a holiday or a standing
     # theme, so it has to be stored with the seed (issue #198).
@@ -392,7 +429,7 @@ def test_list_briefable_seeds_skips_seeds_used_inside_the_cooldown() -> None:
         ),
     ]
     with connected_db(cursor) as (db, _conn):
-        result = db.list_briefable_seeds()
+        result = db.list_briefable_seeds(today=date(2026, 10, 20))
 
     assert result == [
         BriefableCandidate(
@@ -443,7 +480,7 @@ def test_list_briefable_seed_ids_returns_only_the_ids() -> None:
         (2, "pickleball", "google", "top", 80, 0, 8000, [], "trend", None, None),
     ]
     with connected_db(cursor) as (db, _conn):
-        result = db.list_briefable_seed_ids()
+        result = db.list_briefable_seed_ids(today=date(2026, 10, 20))
 
     assert result == [1, 2]
 
@@ -469,6 +506,6 @@ def test_list_briefable_seeds_keeps_the_evergreen_seeds_of_a_halloween_month() -
         (2, "cat lover mug", "calendar", "inject", 0, 10, 10, [], "evergreen", "pets", None),
     ]
     with connected_db(cursor) as (db, _conn):
-        result = db.list_briefable_seeds(limit=20)
+        result = db.list_briefable_seeds(limit=20, today=date(2026, 10, 20))
 
     assert [candidate.query for candidate in result] == ["halloween mug", "cat lover mug"]

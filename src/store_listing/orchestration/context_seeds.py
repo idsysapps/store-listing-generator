@@ -18,11 +18,14 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final, Protocol
 
 from store_listing.orchestration.content_scope import excluded_theme
+from store_listing.orchestration.holiday_match import query_out_of_season
 from store_listing.orchestration.promotion import (
     CALENDAR_SEEDS_PER_EVENT_PER_DAY,
+    CONTEXT_SEED_SCORE,
     EVERGREEN_SEEDS_PER_DAY,
     ORIGIN_CALENDAR,
     ORIGIN_EVERGREEN,
+    ActiveSeed,
 )
 
 logger = logging.getLogger(__name__)
@@ -525,6 +528,10 @@ class CurationDBClient(Protocol):
         llm_model: str | None,
     ) -> int: ...
 
+    def list_active_seeds(self) -> list[ActiveSeed]: ...
+
+    def archive_active_seed(self, query: str) -> int: ...
+
 
 def inject_seasonal_seeds(
     db_client: CurationDBClient,
@@ -545,7 +552,7 @@ def inject_seasonal_seeds(
         rule = SEASONAL_SEED_RULES[event_name]
         result = db_client.insert_active_seed(
             query=seed,
-            promotion_score=0,
+            promotion_score=CONTEXT_SEED_SCORE,
             candidate_id=None,
             origin=ORIGIN_CALENDAR,
             theme=event_name,
@@ -589,7 +596,7 @@ def inject_evergreen_seeds(
             continue
         result = db_client.insert_active_seed(
             query=seed,
-            promotion_score=0,
+            promotion_score=CONTEXT_SEED_SCORE,
             candidate_id=None,
             origin=ORIGIN_EVERGREEN,
             theme=theme,
@@ -613,17 +620,32 @@ def inject_evergreen_seeds(
     }
 
 
+def archive_expired_seeds(db_client: CurationDBClient, today: date) -> int:
+    """Archive seasonal seeds whose window has ended or whose holiday is out of season."""
+    archived = 0
+    for seed in db_client.list_active_seeds():
+        expired = seed.seasonal_window_end is not None and seed.seasonal_window_end < today
+        if expired or query_out_of_season(seed.query, today):
+            db_client.archive_active_seed(seed.query)
+            archived += 1
+    if archived:
+        logger.info("Archived %d expired or out-of-season seeds", archived)
+    return archived
+
+
 def inject_context_seeds(
     db_client: CurationDBClient,
     today: date | None = None,
 ) -> dict[str, Any]:
     """Inject the calendar seeds and the evergreen theme seeds."""
     today = today or datetime.now(tz=UTC).date()
+    archived = archive_expired_seeds(db_client, today)
     seasonal = inject_seasonal_seeds(db_client, today=today)
     evergreen = inject_evergreen_seeds(db_client, today=today)
     return {
         "status": "success",
         "injected": seasonal["injected"] + evergreen["injected"],
+        "archived": archived,
         "events": seasonal["events"],
         "themes": evergreen["themes"],
     }

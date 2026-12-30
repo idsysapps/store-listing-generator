@@ -9,7 +9,6 @@ the phrases that are still near the top (issue #411).
 from __future__ import annotations
 
 import html
-import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -18,7 +17,8 @@ from typing import Any, Final, Protocol
 
 from store_listing.orchestration.brand_guard import licensed_brand
 from store_listing.orchestration.content_scope import excluded_theme
-from store_listing.orchestration.context_seeds import get_upcoming_events
+from store_listing.orchestration.holiday_match import out_of_season_patterns
+from store_listing.orchestration.source_heat import guiding_hit_score
 
 TOP_GUIDING_TRENDS: Final[int] = 8
 DECAY_PER_DAY: Final[float] = 0.8
@@ -55,14 +55,6 @@ _NOISE_RE: Final[re.Pattern[str]] = re.compile(
 _PHRASE_RE: Final[re.Pattern[str]] = re.compile(
     r"[a-z0-9]+(?:[-&]?[a-z0-9]+)*(?: (?:&|[a-z0-9-]+))*"
 )
-# Only words that name one holiday; broader words stay evergreen.
-_HOLIDAY_WORDS: Final[dict[str, re.Pattern[str]]] = {
-    "halloween": re.compile(r"\b(?:halloween|spooky)\b"),
-    "christmas": re.compile(r"\b(?:christmas|xmas)\b"),
-    "thanksgiving": re.compile(r"\bthanksgiving\b"),
-    "easter": re.compile(r"\beaster\b"),
-    "valentines_day": re.compile(r"\bvalentines?\b"),
-}
 _FILLER_WORDS: Final[frozenset[str]] = frozenset(
     {
         "a",
@@ -85,28 +77,6 @@ _FILLER_WORDS: Final[frozenset[str]] = frozenset(
         "women",
     }
 )
-
-# (source, query_type) -> (raw value that earns the full rank, full rank).
-# These grow over orders of magnitude, so they are scaled on a log curve.
-_LOG_SCALES: Final[dict[tuple[str, str], tuple[int, int]]] = {
-    ("google", "rising"): (10_000_000, 8000),
-    ("youtube", "hashtag"): (2_000, 7000),
-    ("youtube", "video"): (100_000_000, 7000),
-    ("x", "hashtag"): (1_000_000, 7000),
-    ("x", "search"): (1_000_000, 7000),
-    ("tiktok", "hashtag"): (100_000_000, 8000),
-    ("tiktok", "sound"): (100_000_000, 8000),
-    ("instagram", "hashtag"): (10_000_000, 8000),
-    ("reddit", "search"): (50_000, 7000),
-    ("pinterest", "search"): (5_000, 6000),
-}
-# (source, query_type) -> rank per raw point, for bounded scales.
-_LINEAR_SCALES: Final[dict[tuple[str, str], int]] = {
-    ("google", "top"): 60,
-    ("amazon", "search"): 400,
-    ("etsy", "search"): 400,
-    ("discovery", "search"): 300,
-}
 
 
 @dataclass(frozen=True)
@@ -201,30 +171,6 @@ def is_known_phrase(phrase: str) -> bool:
     return phrase == _SIX_SEVEN
 
 
-def guiding_hit_score(source: str, query_type: str, score: int, delta: int) -> int:
-    """Map a harvest hit onto the guiding rank, or 0 when it carries no heat.
-
-    Each source reports on its own scale. A signal with no scale here, such as
-    the interest of the seed itself, a news headline, or a personal board
-    name, is left out (issue #415).
-    """
-    key = (source, query_type)
-    if key in _LINEAR_SCALES:
-        return max(0, min(8000, score * _LINEAR_SCALES[key]))
-    if key not in _LOG_SCALES:
-        return 0
-    # One viral video carries dozens of unrelated tags.
-    if key == ("youtube", "hashtag") and delta < 2:
-        return 0
-    raw = delta if key == ("google", "rising") else score
-    if raw <= 0:
-        return 0
-    full_raw, full_rank = _LOG_SCALES[key]
-    share = min(1.0, math.log10(raw + 1) / math.log10(full_raw + 1))
-    # Squared so that small raw values stay small.
-    return int(full_rank * share * share)
-
-
 def signal_heat(phrase: str, source: str, query_type: str, score: int, delta: int) -> int:
     """The rank one sighting gives a phrase, or 0 when it is too weak to keep."""
     hit = guiding_hit_score(source, query_type, score, delta)
@@ -289,8 +235,7 @@ def top_guiding_trends(
     fill the list.
     """
     moment = now or datetime.now(tz=UTC)
-    in_season = {event["name"] for event in get_upcoming_events(moment.date())}
-    out_of_season = [words for name, words in _HOLIDAY_WORDS.items() if name not in in_season]
+    out_of_season = out_of_season_patterns(moment.date())
     live: list[GuidingTrend] = []
     for trend in trends:
         if trend.retired or should_retire(trend.rank_score, trend.last_seen_at, moment):

@@ -18,6 +18,7 @@ from store_listing.orchestration.brief_mix import event_theme_for_query
 from store_listing.orchestration.brief_prompts import content_scope_rules
 from store_listing.orchestration.content_scope import content_rejection
 from store_listing.orchestration.context_seeds import SEASONAL_EVENT_THEME, get_upcoming_events
+from store_listing.orchestration.holiday_match import in_season_holiday, query_out_of_season
 from store_listing.orchestration.json_response import extract_json_objects, merge_items
 from store_listing.orchestration.llm_client import (
     LLM_MAX_TOKENS,
@@ -25,6 +26,7 @@ from store_listing.orchestration.llm_client import (
     model_error_message,
 )
 from store_listing.orchestration.promotion import (
+    CONTEXT_SEED_SCORE,
     DISCOVERY_SOURCE,
     MAX_ACTIVE_SEEDS,
     MIN_BRIEFABLE_SEEDS,
@@ -332,8 +334,13 @@ def _season_fields(
     *,
     source: str | None,
     plain_origin: str,
+    query: str = "",
 ) -> dict[str, Any]:
-    """Origin and, when the parent is in season, the theme and its window."""
+    """Origin and, when the seed or its parent is in season, the theme and window."""
+    own = in_season_holiday(query, today) if query else None
+    if own is not None:
+        theme, window = own
+        return {"origin": ORIGIN_EVENT, "theme": theme, "seasonal_window_end": window}
     season = inherited_season(source_seed, today, source=source)
     if season is None:
         return {"origin": plain_origin}
@@ -368,7 +375,11 @@ def curate_seeds(
     today = today or datetime.now(tz=UTC).date()
     inherit_parent_seasons(db_client, today)
 
-    all_candidates = db_client.list_pending_candidates()
+    pending = db_client.list_pending_candidates()
+    all_candidates = [
+        candidate for candidate in pending if not query_out_of_season(candidate.query, today)
+    ]
+    held_back = len(pending) - len(all_candidates)
     if not all_candidates:
         return {
             "status": "success",
@@ -376,12 +387,12 @@ def curate_seeds(
             "rejected": 0,
             "pivots": 0,
             "event_seeds": 0,
-            "remaining": 0,
+            "remaining": held_back,
             "briefable": len(db_client.list_briefable_seed_ids()),
         }
 
     candidates = all_candidates[:MAX_CANDIDATES]
-    remaining = max(0, len(all_candidates) - len(candidates))
+    remaining = max(0, len(all_candidates) - len(candidates)) + held_back
 
     active_seeds = db_client.list_active_seeds()
     cross_counts = db_client.cross_seed_counts()
@@ -469,6 +480,7 @@ def curate_seeds(
                     today,
                     source=candidate.source,
                     plain_origin=plain_origin,
+                    query=candidate.query,
                 ),
             )
             db_client.promote_candidate(ev.id)
@@ -506,13 +518,14 @@ def curate_seeds(
             db_client.reject_candidate(ev.id)
             inserted = db_client.insert_active_seed(
                 query=pivot_seed,
-                promotion_score=0,
-                candidate_id=None,
+                promotion_score=candidate.promotion_score,
+                candidate_id=ev.id,
                 **_season_fields(
                     candidate.source_seed,
                     today,
                     source=candidate.source,
                     plain_origin=ORIGIN_PIVOT,
+                    query=pivot_seed,
                 ),
             )
             db_client.insert_curation_log(
@@ -543,12 +556,17 @@ def curate_seeds(
         if scope_reason is not None:
             logger.info("Skipping event seed %r: %s", es.seed, scope_reason)
             continue
+        if query_out_of_season(es.seed, today):
+            logger.info("Holding out-of-season event seed %r for a later season", es.seed)
+            continue
+        season = in_season_holiday(es.seed, today)
         inserted = db_client.insert_active_seed(
             query=es.seed,
-            promotion_score=0,
+            promotion_score=CONTEXT_SEED_SCORE,
             candidate_id=None,
             origin=ORIGIN_EVENT,
-            theme=SEASONAL_EVENT_THEME,
+            theme=season[0] if season is not None else SEASONAL_EVENT_THEME,
+            seasonal_window_end=season[1] if season is not None else None,
         )
         if inserted is not None:
             db_client.insert_curation_log(

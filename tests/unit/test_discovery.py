@@ -149,12 +149,12 @@ class TestNoveltyScoring:
         assert echoes_seed("funny shirt", "funny shirt")
 
     def test_a_discovery_ranks_higher_than_the_same_trend(self) -> None:
-        trend = compute_novelty_score("google", "top", score=50, delta=0)
-        discovery = compute_novelty_score("discovery", "top", score=50, delta=0)
+        trend = compute_novelty_score("amazon", "search", score=5, delta=0)
+        discovery = compute_novelty_score("discovery", "search", score=5, delta=0)
 
         assert discovery > trend
 
     def test_the_score_stays_in_range(self) -> None:
-        score = compute_novelty_score("discovery", "top", score=100, delta=0)
+        score = compute_novelty_score("discovery", "search", score=20, delta=0)
 
         assert 0 <= score <= 10000
