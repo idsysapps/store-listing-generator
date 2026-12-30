@@ -10,8 +10,10 @@ from store_listing.orchestration.context_seeds import (
     get_evergreen_seeds_to_inject,
     get_seeds_to_inject,
     get_upcoming_events,
+    inject_context_seeds,
     inject_seasonal_seeds,
 )
+from store_listing.orchestration.promotion import CONTEXT_SEED_SCORE, ActiveSeed
 
 
 class TestGetUpcomingEvents:
@@ -262,6 +264,34 @@ class TestInjectSeasonalSeeds:
         assert kwargs["origin"] == "calendar"
         assert kwargs["theme"] == "halloween"
         assert kwargs["seasonal_window_end"] == date(2026, 10, 31)
+        assert kwargs["promotion_score"] == CONTEXT_SEED_SCORE
+
+
+class TestArchiveExpiredSeeds:
+    def test_daily_injection_archives_expired_and_out_of_season_seeds(self) -> None:
+        db = MagicMock()
+        db.insert_active_seed.return_value = 1
+        db.insert_curation_log.return_value = 1
+        db.list_active_seeds.return_value = [
+            ActiveSeed(
+                id=1,
+                query="halloween mug",
+                promotion_score=4000,
+                origin="calendar",
+                theme="halloween",
+                seasonal_window_end=date(2026, 10, 31),
+            ),
+            ActiveSeed(id=2, query="halloween coffee", promotion_score=2000, origin="trend"),
+            ActiveSeed(id=3, query="cat lover shirt", promotion_score=4000, origin="evergreen"),
+        ]
+
+        result = inject_context_seeds(db, today=date(2026, 12, 2))
+
+        archived = {call.args[0] for call in db.archive_active_seed.call_args_list}
+        assert "halloween mug" in archived
+        assert "halloween coffee" in archived
+        assert "cat lover shirt" not in archived
+        assert result["archived"] == 2
 
 
 class TestEvergreenReserve:

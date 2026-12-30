@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from store_listing.orchestration import seed_curation as curation_mod
-from store_listing.orchestration.promotion import ActiveSeed, SeedCandidate
+from store_listing.orchestration.promotion import CONTEXT_SEED_SCORE, ActiveSeed, SeedCandidate
 from store_listing.orchestration.seed_curation import (
     PRODUCT_TAGS,
     CurationResult,
@@ -396,8 +396,8 @@ class TestCurateSeeds:
 
         db.insert_active_seed.assert_any_call(
             query="reindeer shirt",
-            promotion_score=0,
-            candidate_id=None,
+            promotion_score=5000,
+            candidate_id=10,
             origin="event",
             theme="christmas",
             seasonal_window_end=date(2026, 12, 25),
@@ -554,7 +554,7 @@ class TestCurateSeeds:
         assert result["pivots"] == 1
         db.reject_candidate.assert_called_with(10)
         db.insert_active_seed.assert_any_call(
-            query="angel rider hoodie", promotion_score=0, candidate_id=None, origin="pivot"
+            query="angel rider hoodie", promotion_score=5000, candidate_id=10, origin="pivot"
         )
 
     def test_pivot_uses_original_query_when_no_pivot_to(self) -> None:
@@ -577,7 +577,7 @@ class TestCurateSeeds:
         curate_seeds(db, llm, "test-model", today=date(2026, 10, 1))
 
         db.insert_active_seed.assert_any_call(
-            query="broad hoodie", promotion_score=0, candidate_id=None, origin="pivot"
+            query="broad hoodie", promotion_score=5000, candidate_id=10, origin="pivot"
         )
 
     def test_inserts_event_seeds(self) -> None:
@@ -595,10 +595,11 @@ class TestCurateSeeds:
         assert result["event_seeds"] == 1
         db.insert_active_seed.assert_any_call(
             query="halloween candy shirt",
-            promotion_score=0,
+            promotion_score=CONTEXT_SEED_SCORE,
             candidate_id=None,
             origin="event",
-            theme="seasonal_event",
+            theme="halloween",
+            seasonal_window_end=date(2026, 10, 31),
         )
 
     def test_logs_all_actions_with_reasoning(self) -> None:
@@ -902,6 +903,40 @@ class TestCurateSeedsProductTags:
         curate_seeds(db, llm, "test-model", today=date(2026, 10, 1))
 
         db.insert_product_tags.assert_not_called()
+
+    def test_a_promoted_seed_is_tagged_when_its_own_text_names_the_holiday(self) -> None:
+        candidates = [_candidate(42, "halloween coffee")]
+        db = self._mock_db(candidates=candidates)
+        llm = self._mock_llm(
+            _eval_response([{"id": 42, "action": "PROMOTE", "reasoning": "seasonal buyer"}]),
+        )
+
+        curate_seeds(db, llm, "test-model", today=date(2026, 10, 1))
+
+        db.insert_active_seed.assert_any_call(
+            query="halloween coffee",
+            promotion_score=5000,
+            candidate_id=42,
+            origin="event",
+            theme="halloween",
+            seasonal_window_end=date(2026, 10, 31),
+        )
+
+    def test_an_out_of_season_candidate_is_held_back_without_rejection(self) -> None:
+        candidates = [_candidate(42, "halloween coffee"), _candidate(7, "dad jokes shirt")]
+        db = self._mock_db(candidates=candidates)
+        llm = self._mock_llm(
+            _eval_response([{"id": 7, "action": "PROMOTE", "reasoning": "good hook"}]),
+        )
+
+        result = curate_seeds(db, llm, "test-model", today=date(2026, 8, 10))
+
+        assert result["promoted"] == 1
+        db.reject_candidate.assert_not_called()
+        db.promote_candidate.assert_called_once_with(7)
+        prompt = llm.with_raw_response.create.call_args.kwargs["messages"][1]["content"]
+        assert "halloween coffee" not in prompt
+        assert "dad jokes shirt" in prompt
 
     def test_prompt_includes_product_tags_instruction(self) -> None:
         messages = build_curation_prompt(

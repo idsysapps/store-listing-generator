@@ -1,10 +1,13 @@
+from store_listing.orchestration.guiding_trends import guiding_hit_score
 from store_listing.orchestration.promotion import (
     BRIEF_SEED_COOLDOWN_DAYS,
+    CONTEXT_SEED_SCORE,
     MAX_ACTIVE_SEEDS,
     MIN_BRIEFABLE_SEEDS,
     STARTER_SEEDS,
     ActiveSeed,
     SeedCandidate,
+    compute_novelty_score,
     compute_promotion_score,
     enforce_cap,
 )
@@ -32,66 +35,98 @@ def candidate(
 
 
 class TestComputePromotionScore:
-    def test_google_rising_capped_at_10000(self) -> None:
-        assert compute_promotion_score("google", "rising", score=10, delta=250000) == 10000
+    def test_a_calibrated_source_matches_the_guiding_heat(self) -> None:
+        assert compute_promotion_score(
+            "google", "rising", score=10, delta=250000
+        ) == guiding_hit_score("google", "rising", 10, 250000)
+        assert compute_promotion_score("amazon", "search", score=1, delta=0) == guiding_hit_score(
+            "amazon", "search", 1, 0
+        )
+        assert compute_promotion_score("etsy", "search", score=1, delta=0) == guiding_hit_score(
+            "etsy", "search", 1, 0
+        )
 
-    def test_google_rising_uses_delta(self) -> None:
-        assert compute_promotion_score("google", "rising", score=10, delta=5000) == 5000
+    def test_larger_rises_still_outrank_smaller_ones(self) -> None:
+        assert compute_promotion_score("google", "rising", score=10, delta=2_000_000) > (
+            compute_promotion_score("google", "rising", score=10, delta=50_000)
+        )
 
-    def test_google_top_scaled_by_100(self) -> None:
-        assert compute_promotion_score("google", "top", score=90, delta=0) == 9000
+    def test_a_youtube_tag_gets_a_usable_score(self) -> None:
+        # YouTube tag scores are small counts. The old scale divided by 100_000
+        # and stored zero, so those tags never competed (issue #417).
+        scored = compute_promotion_score("youtube", "hashtag", score=60, delta=3)
 
-    def test_google_top_max_maps_to_10000(self) -> None:
-        assert compute_promotion_score("google", "top", score=100, delta=0) == 10000
+        assert scored > 0
+        assert scored == guiding_hit_score("youtube", "hashtag", 60, 3)
 
-    def test_tiktok_hashtag_divided_by_1000(self) -> None:
-        assert compute_promotion_score("tiktok", "hashtag", score=150000, delta=12) == 150
+    def test_a_youtube_tag_from_one_video_still_scores_for_the_pool(self) -> None:
+        # Guiding trends ignore a tag seen on one video. The seed pool still
+        # needs a score so the candidate can be compared.
+        assert guiding_hit_score("youtube", "hashtag", 177, 1) == 0
+        assert compute_promotion_score("youtube", "hashtag", score=177, delta=1) > 0
 
-    def test_tiktok_sound_divided_by_1000(self) -> None:
-        assert compute_promotion_score("tiktok", "sound", score=120000, delta=15) == 120
+    def test_discovery_search_uses_the_amazon_scale(self) -> None:
+        assert compute_promotion_score("discovery", "search", score=4, delta=0) == (
+            compute_promotion_score("amazon", "search", score=4, delta=0)
+        )
 
-    def test_tiktok_capped_at_10000(self) -> None:
-        assert compute_promotion_score("tiktok", "hashtag", score=20_000_000, delta=1) == 10000
+    def test_a_discovery_still_gets_the_existing_bonus(self) -> None:
+        search = compute_promotion_score("discovery", "search", score=4, delta=0)
+        novelty = compute_novelty_score("discovery", "search", score=4, delta=0)
 
-    def test_pinterest_search_uses_repins(self) -> None:
-        assert compute_promotion_score("pinterest", "search", score=600, delta=4) == 600
+        assert novelty > search
 
-    def test_pinterest_board_uses_repins(self) -> None:
-        assert compute_promotion_score("pinterest", "board", score=1200, delta=9) == 1200
+    def test_a_pinterest_board_uses_a_modest_fallback(self) -> None:
+        board = compute_promotion_score("pinterest", "board", score=1200, delta=9)
+        strong_search = compute_promotion_score("pinterest", "search", score=2000, delta=0)
 
-    def test_marketplace_search_scaled_by_500(self) -> None:
-        assert compute_promotion_score("amazon", "search", score=1, delta=0) == 500
-        assert compute_promotion_score("etsy", "search", score=1, delta=0) == 500
+        assert 0 < board <= 1500
+        assert board < strong_search
 
-    def test_x_hashtag_divided_by_100(self) -> None:
-        assert compute_promotion_score("x", "hashtag", score=150000, delta=8) == 1500
+    def test_a_trending_headline_uses_a_modest_fallback(self) -> None:
+        # Production headline ranks are 1-10. Using that rank as the score
+        # dropped the recent median from 1,500 to 5 (issue #417).
+        low = compute_promotion_score("discovery", "top", score=1, delta=0)
+        mid = compute_promotion_score("discovery", "top", score=5, delta=0)
+        high = compute_promotion_score("discovery", "top", score=10, delta=0)
+        marketplace = compute_promotion_score("amazon", "search", score=7, delta=0)
 
-    def test_x_keyword_divided_by_100(self) -> None:
-        assert compute_promotion_score("x", "search", score=250000, delta=12) == 2500
+        assert 0 < low < mid < high <= 1500
+        assert mid > 5
+        assert high < marketplace
 
-    def test_x_capped_at_10000(self) -> None:
-        assert compute_promotion_score("x", "hashtag", score=2_000_000, delta=1) == 10000
+    def test_a_rising_row_with_top_shaped_raw_values_does_not_rescore_to_zero(self) -> None:
+        # Harvest stores rising heat in delta and leaves score at 0. The
+        # candidate upsert can later write top-shaped values onto a rising
+        # row, so a real stored score must still rank.
+        scored = compute_promotion_score("google", "rising", score=50, delta=0)
 
-    def test_reddit_search_capped(self) -> None:
-        assert compute_promotion_score("reddit", "search", score=2000, delta=50) == 2000
+        assert scored == compute_promotion_score("google", "top", score=50, delta=0)
+        assert scored > 0
 
-    def test_reddit_subreddit_capped(self) -> None:
-        assert compute_promotion_score("reddit", "subreddit", score=50000, delta=10) == 10000
+    def test_a_rising_row_with_no_stored_heat_stays_zero(self) -> None:
+        assert compute_promotion_score("google", "rising", score=0, delta=0) == 0
 
-    def test_youtube_video_divided_by_100k(self) -> None:
-        assert compute_promotion_score("youtube", "video", score=500_000_000, delta=100) == 5000
+    def test_a_rising_row_with_a_real_delta_keeps_the_rising_scale(self) -> None:
+        assert compute_promotion_score(
+            "google", "rising", score=0, delta=250000
+        ) == guiding_hit_score("google", "rising", 0, 250000)
 
-    def test_youtube_hashtag_divided_by_100k(self) -> None:
-        assert compute_promotion_score("youtube", "hashtag", score=1_000_000_000, delta=10) == 10000
-
-    def test_youtube_capped_at_10000(self) -> None:
-        assert compute_promotion_score("youtube", "video", score=2_000_000_000, delta=1) == 10000
-
-    def test_instagram_hashtag_divided_by_1000(self) -> None:
-        assert compute_promotion_score("instagram", "hashtag", score=5_000_000, delta=20) == 5000
+    def test_google_interest_stays_unscored(self) -> None:
+        assert compute_promotion_score("google", "interest", score=80, delta=0) == 0
 
     def test_amazon_bsr_riser_remains_zero_until_amazon_ingester(self) -> None:
         assert compute_promotion_score("amazon", "bsr_riser", score=80, delta=60) == 0
+
+    def test_the_score_stays_in_range(self) -> None:
+        score = compute_promotion_score("tiktok", "hashtag", score=20_000_000, delta=1)
+
+        assert 0 <= score <= 10000
+
+
+class TestContextSeedScore:
+    def test_calendar_and_evergreen_seeds_use_the_mid_range_score(self) -> None:
+        assert 3000 <= CONTEXT_SEED_SCORE <= 6000
 
 
 class TestEnforceCap:

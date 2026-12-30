@@ -20,6 +20,7 @@ KNOBS = {
     "LLM_MAX_ACTIVE_SEEDS": ("llmMaxActiveSeeds", "200"),
     "LLM_MIN_BRIEFABLE_SEEDS": ("llmMinBriefableSeeds", "30"),
     "LLM_BRIEF_SEED_COOLDOWN_DAYS": ("llmBriefSeedCooldownDays", "14"),
+    "LLM_PROTECTED_SEED_SHARE": ("llmProtectedSeedShare", "0.4"),
 }
 
 

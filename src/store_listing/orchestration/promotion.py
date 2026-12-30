@@ -15,7 +15,10 @@ import re
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from typing import Final
+from typing import Any, Final, Protocol
+
+from store_listing.orchestration.holiday_match import in_season_holiday, query_out_of_season
+from store_listing.orchestration.source_heat import promotion_heat_score
 
 DEFAULT_MAX_ACTIVE_SEEDS: Final[int] = 200
 DEFAULT_MIN_BRIEFABLE_SEEDS: Final[int] = 30
@@ -52,6 +55,12 @@ DEFAULT_CALENDAR_SEEDS_PER_EVENT_PER_DAY: Final[int] = 3
 DEFAULT_EVERGREEN_SEEDS_PER_DAY: Final[int] = 4
 # How many evergreen seeds the pool always keeps.
 DEFAULT_EVERGREEN_RESERVE: Final[int] = 10
+# Share of the pool reserved for in-season, evergreen, pivot, and discovery seeds.
+DEFAULT_PROTECTED_SEED_SHARE: Final[float] = 0.4
+# Mid-range score for calendar, evergreen, and model-suggested event seeds.
+DEFAULT_CONTEXT_SEED_SCORE: Final[int] = 4000
+# Bump when seed-pool scoring changes, so stored rows are rescored once.
+SEED_POOL_SCORING_VERSION: Final[str] = "2"
 # How many seeds of each kind the brief task may see in one batch.
 DEFAULT_BRIEF_SEED_SEASONAL_QUOTA: Final[int] = 6
 DEFAULT_BRIEF_SEED_EVERGREEN_QUOTA: Final[int] = 8
@@ -101,6 +110,14 @@ EVERGREEN_SEEDS_PER_DAY: Final[int] = _env_int(
 )
 # How many evergreen seeds the pool always keeps.
 EVERGREEN_RESERVE: Final[int] = _env_int("LLM_EVERGREEN_RESERVE", DEFAULT_EVERGREEN_RESERVE)
+# Share of the pool reserved for in-season, evergreen, pivot, and discovery seeds.
+PROTECTED_SEED_SHARE: Final[float] = _env_float(
+    "LLM_PROTECTED_SEED_SHARE", DEFAULT_PROTECTED_SEED_SHARE
+)
+# Mid-range score for calendar, evergreen, and model-suggested event seeds.
+CONTEXT_SEED_SCORE: Final[int] = _env_int(
+    "LLM_CONTEXT_SEED_SCORE", DEFAULT_CONTEXT_SEED_SCORE, minimum=0
+)
 # How many seeds of each kind the brief task may see in one batch.
 BRIEF_SEED_SEASONAL_QUOTA: Final[int] = _env_int(
     "LLM_BRIEF_SEED_SEASONAL_QUOTA", DEFAULT_BRIEF_SEED_SEASONAL_QUOTA
@@ -170,36 +187,20 @@ class ActiveSeed:
         """Whether the window of a seasonal seed has passed."""
         return self.seasonal_window_end is not None and self.seasonal_window_end < today
 
+    def is_unavailable(self, today: date) -> bool:
+        """Whether the seed should be skipped for harvest and briefs."""
+        return self.is_expired(today) or query_out_of_season(self.query, today)
+
 
 def compute_promotion_score(source: str, query_type: str, score: int, delta: int) -> int:
-    """Normalize each source's native score range into 0–10000.
+    """Score a harvest hit on the calibrated per-source scales.
 
-    Without normalization YouTube view counts (billions) dominate Google
-    interest (0–100) and Amazon presence (1). Each branch maps its range
-    so "very popular in source X" ≈ 10 000 regardless of source.
+    The guiding-trend scales put each source on one rank. Discovery searches
+    use the Amazon scale, and signals with no heat scale get a modest
+    fallback so headlines and Pinterest boards can still be ordered
+    (issue #417).
     """
-    if source == "google":
-        if query_type == "rising":
-            return min(max(delta, 0), 10000)
-        if query_type == "top":
-            return max(score, 0) * 100
-    if source == "tiktok" and query_type in ("hashtag", "sound"):
-        return min(max(score, 0) // 1000, 10000)
-    if source == "pinterest" and query_type in ("search", "board"):
-        return min(max(score, 0), 10000)
-    if source in ("amazon", "etsy") and query_type == "search":
-        return max(score, 0) * 500
-    if source == "x" and query_type in ("hashtag", "search"):
-        return min(max(score, 0) // 100, 10000)
-    if source == "reddit" and query_type in ("search", "subreddit"):
-        return min(max(score, 0), 10000)
-    if source == "youtube" and query_type in ("video", "hashtag"):
-        return min(max(score, 0) // 100_000, 10000)
-    if source == "instagram" and query_type == "hashtag":
-        return min(max(score, 0) // 1000, 10000)
-    if source == DISCOVERY_SOURCE:
-        return min(max(score, 0) * 100, 10000)
-    return 0
+    return max(0, min(10000, promotion_heat_score(source, query_type, score, delta)))
 
 
 def _tokens(text: str) -> set[str]:
@@ -244,19 +245,17 @@ def compute_novelty_score(
     return max(0, min(10000, value))
 
 
-def _archive_tier(seed: ActiveSeed, today: date) -> int:
-    """How willing we are to archive a seed. Lower goes first.
-
-    A seed that already produced a brief is useless until its cooldown ends,
-    so it goes first. After that the season goes: a holiday whose day has
-    passed, then a holiday that is still ahead. Standing themes are archived
-    last, and never below the evergreen reserve.
-    """
-    if seed.is_seasonal:
-        return 1 if seed.is_expired(today) else 2
-    if seed.is_evergreen:
-        return 4
-    return 3
+def _is_protected(seed: ActiveSeed, today: date) -> bool:
+    """Whether the seed belongs to the reserved share of the pool."""
+    if seed.origin in {ORIGIN_EVERGREEN, ORIGIN_PIVOT, ORIGIN_DISCOVERY}:
+        return True
+    if (
+        seed.is_seasonal
+        and not seed.is_expired(today)
+        and not query_out_of_season(seed.query, today)
+    ):
+        return True
+    return in_season_holiday(seed.query, today) is not None
 
 
 def enforce_cap(
@@ -267,6 +266,7 @@ def enforce_cap(
     reserve: int = 0,
     evergreen_reserve: int = EVERGREEN_RESERVE,
     today: date | None = None,
+    protected_share: float = PROTECTED_SEED_SHARE,
 ) -> list[str]:
     """Queries to archive (lowest promotion_score first) so the seed pool stays <= max.
 
@@ -275,44 +275,119 @@ def enforce_cap(
     seeds are only archived down to `reserve`, so the pool is allowed to stay
     above the cap rather than starve the brief task (issue #192).
 
-    Evergreen seeds are archived last and never below `evergreen_reserve`:
-    a holiday season must not leave the pool without standing themes
-    (issue #198).
+    Evergreen seeds stay through their cooldown up to `evergreen_reserve`.
+    In-season, evergreen, pivot, and discovery seeds share a reserved part of
+    the pool, and the surplus is archived from whichever group is over its
+    share (issue #198, issue #417).
     """
     excess = len(active_seeds) + incoming - max_active
     if excess <= 0:
         return []
 
     today = today or datetime.now(tz=UTC).date()
+    share = min(max(protected_share, 0.0), 1.0)
+    protected_slots = round(max_active * share)
+    ordinary_slots = max(0, max_active - protected_slots)
 
     briefable = {seed.id for seed in active_seeds if seed.id in briefable_ids}
     retired = sorted(
-        (seed for seed in active_seeds if seed.id not in briefable),
+        (seed for seed in active_seeds if seed.id not in briefable and not seed.is_evergreen),
         key=lambda seed: (seed.promotion_score, seed.query),
     )
-    fresh = sorted(
-        (seed for seed in active_seeds if seed.id in briefable),
-        key=lambda seed: (_archive_tier(seed, today), seed.promotion_score, seed.query),
-    )
+    fresh = [seed for seed in active_seeds if seed.id in briefable or seed.is_evergreen]
+    retired_evergreen = [
+        seed for seed in active_seeds if seed.id not in briefable and seed.is_evergreen
+    ]
 
     archives: list[str] = []
+    archived_ids: set[int] = set()
     for seed in retired:
         if len(archives) >= excess:
             break
         archives.append(seed.query)
+        archived_ids.add(seed.id)
 
-    remaining_briefable = len(fresh)
-    evergreen_left = sum(1 for seed in fresh if seed.is_evergreen)
-    for seed in fresh:
+    unavailable = sorted(
+        (
+            seed
+            for seed in active_seeds
+            if seed.id not in archived_ids and seed.is_unavailable(today)
+        ),
+        key=lambda seed: (seed.promotion_score, seed.query),
+    )
+    for seed in unavailable:
         if len(archives) >= excess:
             break
-        if remaining_briefable - 1 < reserve:
-            break
-        if seed.is_evergreen and evergreen_left - 1 < evergreen_reserve:
-            continue
         archives.append(seed.query)
-        remaining_briefable -= 1
-        if seed.is_evergreen:
+        archived_ids.add(seed.id)
+
+    remaining = [seed for seed in fresh if seed.id not in archived_ids]
+    remaining_briefable = sum(1 for seed in remaining if seed.id in briefable)
+    evergreen_left = sum(1 for seed in active_seeds if seed.is_evergreen)
+
+    def protected_count() -> int:
+        return sum(
+            1 for seed in remaining if seed.id not in archived_ids and _is_protected(seed, today)
+        )
+
+    def ordinary_count() -> int:
+        return sum(
+            1
+            for seed in remaining
+            if seed.id not in archived_ids and not _is_protected(seed, today)
+        )
+
+    def candidates() -> list[ActiveSeed]:
+        live = [seed for seed in remaining if seed.id not in archived_ids]
+        over_protected = protected_count() > protected_slots
+        over_ordinary = ordinary_count() > ordinary_slots
+        if over_protected and not over_ordinary:
+            pool = [seed for seed in live if _is_protected(seed, today)]
+        elif over_ordinary and not over_protected:
+            pool = [seed for seed in live if not _is_protected(seed, today)]
+        elif over_protected and over_ordinary:
+            pool = live
+        else:
+            pool = live
+        return sorted(
+            pool,
+            key=lambda seed: (
+                0 if seed.is_unavailable(today) else 1,
+                seed.promotion_score,
+                seed.query,
+            ),
+        )
+
+    # Retired evergreen seeds are considered only after other retired seeds,
+    # and only while the evergreen reserve still holds.
+    ordered_retired_evergreen = sorted(
+        retired_evergreen, key=lambda seed: (seed.promotion_score, seed.query)
+    )
+
+    while len(archives) < excess:
+        chosen: ActiveSeed | None = None
+        for seed in candidates():
+            if seed.id in briefable and remaining_briefable - 1 < reserve:
+                continue
+            if seed.is_evergreen and evergreen_left - 1 < evergreen_reserve:
+                continue
+            chosen = seed
+            break
+        if chosen is None:
+            for seed in ordered_retired_evergreen:
+                if seed.id in archived_ids:
+                    continue
+                if evergreen_left - 1 < evergreen_reserve:
+                    continue
+                chosen = seed
+                break
+        if chosen is None:
+            break
+        archives.append(chosen.query)
+        archived_ids.add(chosen.id)
+        if chosen.id in briefable:
+            remaining_briefable -= 1
+        if chosen.is_evergreen:
             evergreen_left -= 1
 
     return archives
@@ -379,7 +454,7 @@ def select_briefable_seeds(
     from store_listing.orchestration.brief_mix import is_devotion_seed
 
     today = today or datetime.now(tz=UTC).date()
-    live = [seed for seed in seeds if not seed.is_expired(today)]
+    live = [seed for seed in seeds if not seed.is_unavailable(today)]
 
     quotas = _scale_quotas(
         {"seasonal": seasonal_quota, "evergreen": evergreen_quota, "trend": trend_quota},
@@ -440,3 +515,83 @@ def select_briefable_seeds(
 
     chosen.sort(key=lambda seed: (-seed.promotion_score, seed.query))
     return chosen
+
+
+class SeedPoolRescoreStore(Protocol):
+    def seed_pool_scoring_version(self) -> str | None: ...
+
+    def set_seed_pool_scoring_version(self, version: str) -> None: ...
+
+    def list_pending_candidates(self) -> list[SeedCandidate]: ...
+
+    def update_candidate_promotion_score(self, candidate_id: int, promotion_score: int) -> None: ...
+
+    def list_active_seeds_for_rescore(self) -> list[dict[str, Any]]: ...
+
+    def update_active_seed_promotion_score(self, seed_id: int, promotion_score: int) -> None: ...
+
+
+def _rescored_seed_value(row: dict[str, Any]) -> int:
+    """The score a stored active seed should have under the current scales."""
+    origin = str(row.get("origin") or ORIGIN_TREND)
+    source = row.get("source")
+    query_type = row.get("query_type")
+    score = row.get("score")
+    delta = row.get("delta")
+    candidate_score = row.get("candidate_score")
+    if origin == ORIGIN_PIVOT and isinstance(candidate_score, int):
+        return candidate_score
+    if (
+        isinstance(source, str)
+        and isinstance(query_type, str)
+        and isinstance(score, int)
+        and isinstance(delta, int)
+    ):
+        return compute_novelty_score(
+            source,
+            query_type,
+            score,
+            delta,
+            query=str(row.get("query") or ""),
+            seed=str(row.get("source_seed") or ""),
+        )
+    if origin in {ORIGIN_CALENDAR, ORIGIN_EVERGREEN, ORIGIN_EVENT, ORIGIN_PIVOT}:
+        return CONTEXT_SEED_SCORE
+    return CONTEXT_SEED_SCORE
+
+
+def rescore_seed_pool(store: SeedPoolRescoreStore) -> dict[str, Any]:
+    """Rewrite pending candidates and active seeds from their stored raw values."""
+    candidates = store.list_pending_candidates()
+    for candidate in candidates:
+        store.update_candidate_promotion_score(
+            candidate.id,
+            compute_novelty_score(
+                candidate.source,
+                candidate.query_type,
+                candidate.score,
+                candidate.delta,
+                query=candidate.query,
+                seed=candidate.source_seed,
+            ),
+        )
+    seeds = store.list_active_seeds_for_rescore()
+    for row in seeds:
+        seed_id = row.get("id")
+        if not isinstance(seed_id, int):
+            continue
+        store.update_active_seed_promotion_score(seed_id, _rescored_seed_value(row))
+    store.set_seed_pool_scoring_version(SEED_POOL_SCORING_VERSION)
+    return {
+        "status": "success",
+        "candidates": len(candidates),
+        "seeds": len(seeds),
+        "version": SEED_POOL_SCORING_VERSION,
+    }
+
+
+def ensure_seed_pool_rescored(store: SeedPoolRescoreStore) -> dict[str, Any] | None:
+    """Rescore the pool once when the stored scoring version is out of date."""
+    if store.seed_pool_scoring_version() == SEED_POOL_SCORING_VERSION:
+        return None
+    return rescore_seed_pool(store)

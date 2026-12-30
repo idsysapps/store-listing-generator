@@ -157,6 +157,15 @@ class TestGuidingTrendRank:
 
         assert [trend.query for trend in chosen] == ["new years eve party"]
 
+    def test_a_teacher_shirt_is_not_treated_as_a_holiday_phrase(self) -> None:
+        trends = [
+            GuidingTrend(query="teacher shirt", rank_score=4000, last_seen_at=NOW),
+        ]
+
+        chosen = top_guiding_trends(trends, now=NOW)
+
+        assert [trend.query for trend in chosen] == ["teacher shirt"]
+
     def test_the_hottest_live_phrases_are_offered_first(self) -> None:
         trends = [
             GuidingTrend(query="older meme", rank_score=1200, last_seen_at=NOW),

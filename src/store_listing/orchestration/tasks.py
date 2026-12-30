@@ -30,6 +30,7 @@ from store_listing.orchestration.promotion import (
     ORIGIN_DISCOVERY,
     STARTER_SEEDS,
     compute_promotion_score,
+    ensure_seed_pool_rescored,
 )
 from store_listing.orchestration.source_health import build_tracker, with_source_health
 
@@ -347,9 +348,15 @@ def _active_seed_keywords(db_client: DatabaseClient) -> list[str]:
     guiding trends are added so a still-hot phrase keeps producing related
     social and search results.
     """
+    from datetime import UTC, datetime
+
     _maybe_backfill_guiding_trends(db_client)
+    _maybe_rescore_seed_pool(db_client)
+    today = datetime.now(tz=UTC).date()
     keywords = [
-        seed.query for seed in db_client.list_active_seeds() if seed.origin != ORIGIN_DISCOVERY
+        seed.query
+        for seed in db_client.list_active_seeds()
+        if seed.origin != ORIGIN_DISCOVERY and not seed.is_unavailable(today)
     ]
     loader = getattr(db_client, "list_top_guiding_trends", None)
     try:
@@ -371,6 +378,17 @@ def _maybe_backfill_guiding_trends(db_client: DatabaseClient) -> None:
         ensure_guiding_trends_backfilled(db_client)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Guiding-trend backfill skipped: %s", exc)
+
+
+def _maybe_rescore_seed_pool(db_client: DatabaseClient) -> None:
+    """Rewrite stored seed scores once after the promotion scales change."""
+    rescore = getattr(db_client, "seed_pool_scoring_version", None)
+    if not callable(rescore):
+        return
+    try:
+        ensure_seed_pool_rescored(db_client)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Seed-pool rescore skipped: %s", exc)
 
 
 def _decay_guiding_trends(db_client: DatabaseClient) -> None:
@@ -621,10 +639,30 @@ def backfill_guiding_trends_task(force: bool = False) -> dict:
     return {"status": "success", "skipped": True, "reason": "already populated"}
 
 
+@celery_app.task
+def rescore_seed_pool_task(force: bool = False) -> dict:
+    """Rescore pending candidates and active seeds from stored raw values."""
+    from store_listing.orchestration.promotion import rescore_seed_pool
+
+    db_client = DatabaseClient()
+    if force:
+        return rescore_seed_pool(db_client)
+    rescored = ensure_seed_pool_rescored(db_client)
+    if rescored is not None:
+        return rescored
+    return {"status": "success", "skipped": True, "reason": "already rescored"}
+
+
 @worker_ready.connect(weak=False, dispatch_uid="queue-guiding-trend-rebuild")
 def queue_guiding_trend_rebuild(**_kwargs: Any) -> None:
     """Bring the guiding list up to date when a new worker starts."""
     backfill_guiding_trends_task.delay()  # type: ignore[attr-defined]
+
+
+@worker_ready.connect(weak=False, dispatch_uid="queue-seed-pool-rescore")
+def queue_seed_pool_rescore(**_kwargs: Any) -> None:
+    """Rescore the seed pool when a new worker starts and the scales changed."""
+    rescore_seed_pool_task.delay()  # type: ignore[attr-defined]
 
 
 _CURATION_MAX_CHAIN = int(os.environ.get("LLM_CURATION_MAX_CHAIN", "10"))

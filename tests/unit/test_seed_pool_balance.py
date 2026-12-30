@@ -6,7 +6,7 @@ rule the season takes every slot, so the pool has to keep both.
 
 from datetime import date
 
-from store_listing.orchestration.brief_mix import is_devotion_seed
+from store_listing.orchestration.brief_mix import event_theme_for_query, is_devotion_seed
 from store_listing.orchestration.context_seeds import (
     EVERGREEN_SEED_RULES,
     get_evergreen_seeds_to_inject,
@@ -15,7 +15,9 @@ from store_listing.orchestration.context_seeds import (
     inject_seasonal_seeds,
     rotate_seeds,
 )
+from store_listing.orchestration.holiday_match import holiday_theme_for_query
 from store_listing.orchestration.promotion import (
+    CONTEXT_SEED_SCORE,
     ActiveSeed,
     enforce_cap,
     select_briefable_seeds,
@@ -78,6 +80,7 @@ class TestCalendarInjection:
         assert kwargs["origin"] == "calendar"
         assert kwargs["theme"] == "halloween"
         assert kwargs["seasonal_window_end"] == date(2026, 10, 31)
+        assert kwargs["promotion_score"] == CONTEXT_SEED_SCORE
 
     def test_rotate_seeds_keeps_the_order_of_the_list(self) -> None:
         seeds = ["a", "b", "c", "d"]
@@ -132,18 +135,35 @@ class TestEvergreenInjection:
         kwargs = db.insert_active_seed.call_args_list[0].kwargs
         assert kwargs["origin"] == "evergreen"
         assert kwargs["theme"] in EVERGREEN_SEED_RULES
+        assert kwargs["promotion_score"] == CONTEXT_SEED_SCORE
 
 
 class TestEnforceCap:
-    def test_a_seasonal_seed_goes_before_an_evergreen_one(self) -> None:
+    def test_an_in_season_seed_is_not_archived_ahead_of_an_ordinary_trend(self) -> None:
         seeds = [
-            _seed(1, "halloween mug", score=10, origin="calendar", theme="halloween"),
-            _seed(2, "cat lover mug", score=10, origin="evergreen", theme="pets"),
+            _seed(
+                1,
+                "halloween mug",
+                score=10,
+                origin="calendar",
+                theme="halloween",
+                window_end=date(2026, 10, 31),
+            ),
+            _seed(2, "pickleball shirt", score=10, origin="trend"),
+            _seed(3, "running shirt", score=50, origin="trend"),
         ]
 
-        archives = enforce_cap(seeds, incoming=0, max_active=1, briefable_ids={1, 2}, reserve=0)
+        archives = enforce_cap(
+            seeds,
+            incoming=0,
+            max_active=2,
+            briefable_ids={1, 2, 3},
+            reserve=0,
+            today=date(2026, 10, 20),
+            protected_share=0.5,
+        )
 
-        assert archives == ["halloween mug"]
+        assert archives == ["pickleball shirt"]
 
     def test_an_expired_seasonal_seed_goes_first(self) -> None:
         seeds = [
@@ -197,6 +217,43 @@ class TestEnforceCap:
 
         assert archives == ["halloween mug"]
 
+    def test_an_evergreen_seed_stays_through_its_cooldown(self) -> None:
+        seeds = [
+            _seed(1, "cat lover mug", score=10, origin="evergreen", theme="pets"),
+            _seed(2, "used trend", score=90, origin="trend"),
+        ]
+
+        archives = enforce_cap(
+            seeds,
+            incoming=0,
+            max_active=1,
+            briefable_ids=set(),
+            evergreen_reserve=1,
+        )
+
+        assert archives == ["used trend"]
+
+    def test_the_pool_archives_from_the_group_over_its_share(self) -> None:
+        protected = [
+            _seed(index, f"pivot {index}", score=index, origin="pivot") for index in range(1, 6)
+        ]
+        ordinary = [
+            _seed(10 + index, f"trend {index}", score=100 + index, origin="trend")
+            for index in range(1, 3)
+        ]
+        seeds = protected + ordinary
+
+        archives = enforce_cap(
+            seeds,
+            incoming=0,
+            max_active=6,
+            briefable_ids={seed.id for seed in seeds},
+            reserve=0,
+            protected_share=0.5,
+        )
+
+        assert archives == ["pivot 1"]
+
     def test_a_retired_seed_still_goes_first(self) -> None:
         seeds = [
             _seed(1, "used up seed", score=10, origin="trend"),
@@ -217,7 +274,7 @@ class TestSelectBriefableSeeds:
             _seed(21, "cat lover mug", score=1, origin="evergreen", theme="pets"),
         ]
 
-        chosen = select_briefable_seeds(seeds, limit=20)
+        chosen = select_briefable_seeds(seeds, limit=20, today=date(2026, 10, 20))
 
         assert "cat lover mug" in [seed.query for seed in chosen]
 
@@ -243,6 +300,7 @@ class TestSelectBriefableSeeds:
             seasonal_quota=6,
             evergreen_quota=8,
             trend_quota=6,
+            today=date(2026, 10, 20),
         )
 
         seasonal = [s for s in chosen if s.is_seasonal]
@@ -251,6 +309,16 @@ class TestSelectBriefableSeeds:
         assert len(seasonal) == 6
         assert len(evergreen) == 8
         assert len(trend) == 6
+
+    def test_an_out_of_season_holiday_seed_is_dropped(self) -> None:
+        seeds = [
+            _seed(1, "halloween coffee", score=1000, origin="trend"),
+            _seed(2, "cat lover mug", score=10, origin="evergreen", theme="pets"),
+        ]
+
+        chosen = select_briefable_seeds(seeds, limit=20, today=date(2026, 12, 2))
+
+        assert [seed.query for seed in chosen] == ["cat lover mug"]
 
     def test_an_expired_seasonal_seed_is_dropped(self) -> None:
         seeds = [
@@ -275,7 +343,7 @@ class TestSelectBriefableSeeds:
             _seed(2, "cat lover mug", score=10, origin="evergreen", theme="pets"),
         ]
 
-        chosen = select_briefable_seeds(seeds, limit=20)
+        chosen = select_briefable_seeds(seeds, limit=20, today=date(2026, 10, 20))
 
         assert len(chosen) == 2
 
@@ -300,6 +368,7 @@ class TestSelectBriefableSeeds:
             seasonal_quota=6,
             evergreen_quota=8,
             trend_quota=6,
+            today=date(2026, 12, 2),
         )
         queries = [seed.query for seed in chosen]
         devotion = [seed for seed in chosen if is_devotion_seed(seed.query, seed.theme)]
@@ -358,7 +427,7 @@ class TestSelectBriefableSeeds:
 
         by_query = {seed.query: seed for seed in chosen}
         assert by_query["elf shirt"].is_seasonal
-        assert not by_query["halloween pajama shirt"].is_seasonal
+        assert "halloween pajama shirt" not in by_query
 
     def test_the_limit_is_respected(self) -> None:
         seeds = [
@@ -368,3 +437,20 @@ class TestSelectBriefableSeeds:
         chosen = select_briefable_seeds(seeds, limit=20)
 
         assert len(chosen) == 20
+
+
+class TestHolidayMatcher:
+    def test_unambiguous_holiday_names_match(self) -> None:
+        assert holiday_theme_for_query("halloween coffee") == "halloween"
+        assert holiday_theme_for_query("mothers day brunch") == "mothers_day"
+        assert holiday_theme_for_query("fourth of july picnic") == "independence_day"
+
+    def test_broad_theme_words_are_not_used_for_removal(self) -> None:
+        assert event_theme_for_query("teacher shirt") == "back_to_school"
+        assert holiday_theme_for_query("teacher shirt") is None
+        assert holiday_theme_for_query("best mom shirt") is None
+        assert holiday_theme_for_query("nativity shirt") is None
+
+    def test_the_match_is_a_whole_word(self) -> None:
+        assert holiday_theme_for_query("christmas") == "christmas"
+        assert holiday_theme_for_query("notchristmas") is None

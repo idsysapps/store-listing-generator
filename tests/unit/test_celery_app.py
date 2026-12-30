@@ -1,5 +1,6 @@
 import importlib
 import os
+from datetime import date
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -579,6 +580,28 @@ def test_the_discovery_seeds_are_not_used_to_harvest(redis_url: str) -> None:
     assert keywords == ["cat lover mug"]
 
 
+def test_harvest_skips_expired_and_out_of_season_seeds(redis_url: str) -> None:
+    module = _reload(redis_url)
+    db_mock = MagicMock()
+    db_mock.list_active_seeds.return_value = [
+        ActiveSeed(id=1, query="cat lover mug", promotion_score=0, origin="trend"),
+        ActiveSeed(
+            id=2,
+            query="halloween mug",
+            promotion_score=4000,
+            origin="calendar",
+            theme="halloween",
+            seasonal_window_end=date(2026, 10, 31),
+        ),
+        ActiveSeed(id=3, query="halloween coffee", promotion_score=2000, origin="trend"),
+    ]
+    db_mock.list_top_guiding_trends.return_value = []
+
+    keywords = module._active_seed_keywords(db_mock)
+
+    assert keywords == ["cat lover mug"]
+
+
 def test_the_discovery_task_asks_for_a_rotating_window_of_categories(redis_url: str) -> None:
     module = _reload(redis_url)
     db_mock = MagicMock()
@@ -695,7 +718,21 @@ def test_inject_context_seeds_task_calls_injector(redis_url: str) -> None:
 
 def test_worker_start_queues_the_guiding_trend_rebuild(redis_url: str) -> None:
     module = _reload(redis_url)
-    with patch.object(module.backfill_guiding_trends_task, "delay") as delay:
+    with (
+        patch.object(module.backfill_guiding_trends_task, "delay") as delay,
+        patch.object(module.rescore_seed_pool_task, "delay"),
+    ):
+        worker_ready.send(sender=None)
+
+    delay.assert_called_once_with()
+
+
+def test_worker_start_queues_the_seed_pool_rescore(redis_url: str) -> None:
+    module = _reload(redis_url)
+    with (
+        patch.object(module.backfill_guiding_trends_task, "delay"),
+        patch.object(module.rescore_seed_pool_task, "delay") as delay,
+    ):
         worker_ready.send(sender=None)
 
     delay.assert_called_once_with()
