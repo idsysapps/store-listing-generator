@@ -185,8 +185,33 @@ class TestBuildBriefPrompt:
         user_data = json.loads(messages[1]["content"])
         system = messages[0]["content"].lower()
         assert user_data["guiding_trends"][0]["query"] == "six seven"
-        assert "keep the seed" in system or "seed as the subject" in system
+        assert "merge" in system
+        assert "keep the seed" not in system
+        assert "do not replace" not in system
         assert "guiding" in system
+
+    def test_related_guiding_aliases_appear_beside_the_seed_mix(self) -> None:
+        alias = (
+            "six seven new years countdown sweatshirt, funny number meme sweater, "
+            "6 7 new years 2027 crewneck"
+        )
+        messages = build_brief_prompt(
+            candidates=[_briefable(1, "new years eve shirt")],
+            context=[{"name": "new_years_eve", "days_until": 1}],
+            today=date(2026, 12, 30),
+            guiding_trends=[
+                {
+                    "query": "six seven",
+                    "rank_score": 3000,
+                    "aliases": [alias],
+                }
+            ],
+        )
+
+        user_data = json.loads(messages[1]["content"])
+        trend = user_data["guiding_trends"][0]
+        assert trend["query"] == "six seven"
+        assert alias in trend["aliases"]
 
     def test_includes_product_tags_per_seed(self) -> None:
         messages = build_brief_prompt(
@@ -1470,6 +1495,43 @@ class TestGenerateDesignBriefs:
         assert result["briefs_created"] == 1
         db.insert_design_brief.assert_called_once()
         db.insert_brief_source.assert_called_once_with(brief_id=1, active_seed_id=42)
+
+    def test_generation_offers_a_related_meme_outside_the_top_guiding_list(self) -> None:
+        alias = "6 7 new years 2027 crewneck"
+        candidates = [_briefable(7, "new years eve shirt")]
+        db = self._mock_db(candidates=candidates)
+        db.list_top_guiding_trends.return_value = [
+            {"query": "zion hiking shirt", "rank_score": 9000},
+        ]
+        db.list_live_guiding_trends.return_value = [
+            {"query": "zion hiking shirt", "rank_score": 9000, "aliases": []},
+            {"query": "six seven", "rank_score": 3000, "aliases": [alias]},
+        ]
+        llm = self._mock_llm(
+            {
+                "briefs": [
+                    {
+                        "concept": "Six seven new year",
+                        "product_type": "dtf_apparel",
+                        "specific_products": ["t-shirt"],
+                        "audience": "families",
+                        "visual_style": "gold type",
+                        "confidence": 85,
+                        "reasoning": "year change",
+                        "source_seed_ids": [7],
+                        "headline_text": "SIX SEVEN",
+                        "copy_mode": "caption",
+                        "scene_description": "gold numerals turning from six into seven",
+                    }
+                ]
+            }
+        )
+
+        generate_design_briefs(db, llm, "test-model", today=date(2026, 12, 30))
+
+        prompt = llm.with_raw_response.create.call_args.kwargs["messages"][1]["content"]
+        assert "six seven" in prompt
+        assert alias in prompt
 
     def test_logs_the_seasonal_evergreen_mix(self, caplog) -> None:
         # A batch that is all seasonal is the symptom this reports (issue #199).

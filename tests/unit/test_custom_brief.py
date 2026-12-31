@@ -140,7 +140,28 @@ class TestBuildCustomBriefPrompt:
         combined = messages[0]["content"] + messages[1]["content"]
         assert "six seven" in combined
         assert "new year's eve shirt 2026 2027" in messages[1]["content"]
-        assert "do not drop" in combined.lower() or "requested" in combined.lower()
+        assert "merge" in combined.lower()
+        assert "combined joke" in combined.lower()
+        assert "do not drop the requested subject" not in combined.lower()
+        assert "optional flavor" not in combined.lower()
+
+    def test_a_sellable_prompt_includes_related_seeds_events_and_aliases(self) -> None:
+        alias = "6 7 new years 2027 crewneck"
+        messages = build_custom_brief_prompt(
+            "2026 into 2027 meme for new year’s eve",
+            "dtf_apparel",
+            guiding_trends=[
+                {"query": "six seven", "rank_score": 3000, "aliases": [alias]},
+            ],
+            related_seeds=["new years eve shirt"],
+            upcoming_events=[{"name": "new_years_eve", "days_until": 1}],
+        )
+        combined = messages[0]["content"] + messages[1]["content"]
+        user = messages[1]["content"]
+        assert "six seven" in combined
+        assert alias in user
+        assert "new years eve shirt" in user
+        assert "new_years_eve" in user
 
     def test_a_personal_prompt_does_not_include_guiding_trends(self) -> None:
         messages = build_custom_brief_prompt(
@@ -151,6 +172,18 @@ class TestBuildCustomBriefPrompt:
         )
         combined = messages[0]["content"] + messages[1]["content"]
         assert "six seven" not in combined
+
+    def test_a_personal_prompt_does_not_include_related_seeds_or_events(self) -> None:
+        messages = build_custom_brief_prompt(
+            "shirt for my daughters first baseball game",
+            "dtf_apparel",
+            personal_use=True,
+            related_seeds=["new years eve shirt"],
+            upcoming_events=[{"name": "new_years_eve", "days_until": 1}],
+        )
+        combined = messages[0]["content"] + messages[1]["content"]
+        assert "new years eve shirt" not in combined
+        assert "new_years_eve" not in combined
 
     def test_includes_product_type(self) -> None:
         messages = build_custom_brief_prompt("test idea", "sublimation")
@@ -620,6 +653,74 @@ class TestCreateCustomBrief:
             "a gold clock striking midnight beside two champagne flutes"
         )
         assert stored["copy_mode"] == "caption"
+
+    def test_a_sellable_custom_brief_keeps_merged_model_copy(self) -> None:
+        db = self._mock_db()
+        llm = self._mock_llm(
+            _brief_response(
+                concept="Six seven new year",
+                copy_mode="type_hero",
+                headline_text="SIX SEVEN",
+                kicker_text="GOODBYE 2026",
+                tagline_text="HELLO 2027",
+                scene_description="gold numerals turning from six into seven",
+            )
+        )
+
+        create_custom_brief(
+            db,
+            llm,
+            "model-x",
+            "2026 into 2027 meme for new year’s eve",
+            "dtf_apparel",
+        )
+
+        stored = db.update_design_brief.call_args.kwargs
+        assert stored["concept"] == "2026 into 2027 meme for new year’s eve"
+        assert stored["headline_text"] == "SIX SEVEN"
+        assert stored["kicker_text"] == "GOODBYE 2026"
+        assert stored["tagline_text"] == "HELLO 2027"
+        assert stored["scene_description"] == "gold numerals turning from six into seven"
+        db.insert_brief_source.assert_not_called()
+
+    def test_a_sellable_custom_brief_loads_related_new_year_context(self) -> None:
+        alias = "6 7 new years 2027 crewneck"
+        db = self._mock_db()
+        db.list_top_guiding_trends.return_value = [
+            {"query": "zion hiking shirt", "rank_score": 9000},
+        ]
+        db.list_live_guiding_trends.return_value = [
+            {"query": "zion hiking shirt", "rank_score": 9000, "aliases": []},
+            {"query": "six seven", "rank_score": 3000, "aliases": [alias]},
+        ]
+        db.list_active_seeds.return_value = [
+            MagicMock(query="new years eve shirt", theme="new_years_eve"),
+            MagicMock(query="pickleball mom", theme=None),
+        ]
+        llm = self._mock_llm(
+            _brief_response(
+                copy_mode="type_hero",
+                headline_text="SIX SEVEN",
+                kicker_text="GOODBYE 2026",
+                tagline_text="HELLO 2027",
+                scene_description="gold numerals turning from six into seven",
+            )
+        )
+
+        create_custom_brief(
+            db,
+            llm,
+            "model-x",
+            "2026 into 2027 meme for new year’s eve",
+            "dtf_apparel",
+        )
+
+        prompt = llm.with_raw_response.create.call_args.kwargs["messages"][1]["content"]
+        assert "six seven" in prompt
+        assert alias in prompt
+        assert "new years eve shirt" in prompt
+        assert "pickleball mom" not in prompt
+        db.insert_brief_source.assert_not_called()
 
     def test_a_no_text_llm_brief_stores_no_headline(self) -> None:
         db = self._mock_db()

@@ -85,6 +85,7 @@ class GuidingTrend:
     rank_score: int
     last_seen_at: datetime
     retired: bool = False
+    aliases: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -223,6 +224,31 @@ def _is_variant(words: frozenset[str], other: frozenset[str]) -> bool:
     return words <= other or other <= words
 
 
+def _live_guiding_trends(
+    trends: Sequence[GuidingTrend],
+    *,
+    now: datetime,
+) -> list[GuidingTrend]:
+    """Live phrases after decay, retirement, and the holiday window."""
+    out_of_season = out_of_season_patterns(now.date())
+    live: list[GuidingTrend] = []
+    for trend in trends:
+        if trend.retired or should_retire(trend.rank_score, trend.last_seen_at, now):
+            continue
+        if any(words.search(trend.query) for words in out_of_season):
+            continue
+        live.append(
+            GuidingTrend(
+                query=trend.query,
+                rank_score=decay_guiding_trend(trend.rank_score, trend.last_seen_at, now),
+                last_seen_at=trend.last_seen_at,
+                aliases=trend.aliases,
+            )
+        )
+    live.sort(key=lambda trend: (-trend.rank_score, trend.query))
+    return live
+
+
 def top_guiding_trends(
     trends: Sequence[GuidingTrend],
     *,
@@ -235,21 +261,7 @@ def top_guiding_trends(
     fill the list.
     """
     moment = now or datetime.now(tz=UTC)
-    out_of_season = out_of_season_patterns(moment.date())
-    live: list[GuidingTrend] = []
-    for trend in trends:
-        if trend.retired or should_retire(trend.rank_score, trend.last_seen_at, moment):
-            continue
-        if any(words.search(trend.query) for words in out_of_season):
-            continue
-        live.append(
-            GuidingTrend(
-                query=trend.query,
-                rank_score=decay_guiding_trend(trend.rank_score, trend.last_seen_at, moment),
-                last_seen_at=trend.last_seen_at,
-            )
-        )
-    live.sort(key=lambda trend: (-trend.rank_score, trend.query))
+    live = _live_guiding_trends(trends, now=moment)
 
     chosen: list[GuidingTrend] = []
     taken: list[frozenset[str]] = []
@@ -262,6 +274,138 @@ def top_guiding_trends(
         chosen.append(trend)
         taken.append(words)
     return chosen
+
+
+def _trigger_words(text: str) -> frozenset[str]:
+    return _core_words(text.replace("_", " ").replace("-", " "))
+
+
+def _phrase_words(trend: GuidingTrend) -> frozenset[str]:
+    words = set(_trigger_words(trend.query))
+    for alias in trend.aliases:
+        words.update(_trigger_words(alias))
+    return frozenset(words)
+
+
+def _words_overlap(trigger: frozenset[str], phrase: frozenset[str]) -> bool:
+    shared = trigger & phrase
+    if not shared:
+        return False
+    if any(word.isdigit() and len(word) == 4 for word in shared):
+        return True
+    if len(shared) >= 2:
+        return True
+    return any(len(word) >= 4 for word in shared)
+
+
+def _phrase_payload(trend: GuidingTrend) -> dict[str, Any]:
+    payload: dict[str, Any] = {"query": trend.query, "rank_score": trend.rank_score}
+    if trend.aliases:
+        payload["aliases"] = list(trend.aliases)
+    return payload
+
+
+def related_guiding_phrases(
+    trends: Sequence[GuidingTrend],
+    triggers: Sequence[str],
+    *,
+    now: datetime | None = None,
+    seasonal: bool = False,
+    top_limit: int = TOP_GUIDING_TRENDS,
+) -> list[dict[str, Any]]:
+    """Top live phrases, plus phrases related to the brief triggers.
+
+    A related phrase shares distinctive words with a seed, event, or custom
+    request, in the phrase itself or in one of its harvested aliases. A
+    still-live known meme is also kept for a seasonal or custom brief, even
+    when the year-change pun shares no tokens with the meme name.
+    """
+    moment = now or datetime.now(tz=UTC)
+    live = _live_guiding_trends(trends, now=moment)
+    chosen = top_guiding_trends(live, now=moment, limit=top_limit)
+    seen = {trend.query for trend in chosen}
+    trigger_words = [_trigger_words(trigger) for trigger in triggers if trigger.strip()]
+
+    extras: list[GuidingTrend] = []
+    for trend in live:
+        if trend.query in seen:
+            continue
+        related = any(_words_overlap(words, _phrase_words(trend)) for words in trigger_words)
+        known_for_season = seasonal and is_known_phrase(trend.query)
+        if related or known_for_season:
+            extras.append(trend)
+            seen.add(trend.query)
+
+    return [_phrase_payload(trend) for trend in (*chosen, *extras)]
+
+
+def trends_from_payloads(
+    payloads: Sequence[dict[str, Any]],
+    *,
+    now: datetime | None = None,
+) -> list[GuidingTrend]:
+    """Rebuild live trend rows from the payloads briefs already load."""
+    moment = now or datetime.now(tz=UTC)
+    trends: list[GuidingTrend] = []
+    for payload in payloads:
+        query = payload.get("query")
+        if not isinstance(query, str) or not query.strip():
+            continue
+        aliases = payload.get("aliases") or ()
+        rank = payload.get("rank_score", 0)
+        trends.append(
+            GuidingTrend(
+                query=query,
+                rank_score=rank if isinstance(rank, int) else 0,
+                last_seen_at=moment,
+                aliases=tuple(str(alias) for alias in aliases if alias),
+            )
+        )
+    return trends
+
+
+def live_guiding_phrase_payloads(
+    trends: Sequence[GuidingTrend],
+    *,
+    now: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """Every live guiding phrase after decay, with harvested aliases."""
+    moment = now or datetime.now(tz=UTC)
+    return [_phrase_payload(trend) for trend in _live_guiding_trends(trends, now=moment)]
+
+
+RELATED_SEED_LIMIT: Final[int] = 6
+
+
+def related_seed_queries(
+    seeds: Sequence[tuple[str, str | None]],
+    request: str,
+    *,
+    limit: int = RELATED_SEED_LIMIT,
+) -> list[str]:
+    """Active seed queries that share distinctive words with a custom request."""
+    request_words = _trigger_words(request)
+    if not request_words:
+        return []
+    matched: list[str] = []
+    seen: set[str] = set()
+    for query, theme in seeds:
+        cleaned = query.strip()
+        if not cleaned or cleaned in seen:
+            continue
+        theme_words = _trigger_words(theme or "")
+        query_words = _trigger_words(cleaned)
+        query_overlap = request_words & query_words
+        theme_related = bool(theme_words and _words_overlap(request_words, theme_words))
+        # A shared year or a single generic word is not enough to pull in an
+        # unrelated seed. Two shared words, or a theme the request already names,
+        # is the related-seed signal.
+        if len(query_overlap) >= 2 or theme_related:
+            matched.append(cleaned)
+            seen.add(cleaned)
+        if len(matched) >= limit:
+            break
+    return matched
 
 
 def backfill_guiding_trends(

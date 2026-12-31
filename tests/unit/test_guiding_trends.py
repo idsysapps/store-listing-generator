@@ -17,6 +17,8 @@ from store_listing.orchestration.guiding_trends import (
     ensure_guiding_trends_backfilled,
     guiding_hit_score,
     rank_after_hit,
+    related_guiding_phrases,
+    related_seed_queries,
     should_retire,
     top_guiding_trends,
 )
@@ -205,6 +207,144 @@ class TestGuidingTrendRank:
         chosen = top_guiding_trends(trends, now=NOW)
 
         assert [trend.query for trend in chosen] == ["new years eve shirt", "pickleball mom"]
+
+
+_NEW_YEAR_ALIAS = (
+    "six seven new years countdown sweatshirt, funny number meme sweater, "
+    "6 7 new years 2027 crewneck, kids new years eve party shirt, nye humor"
+)
+
+
+_HOT_UNRELATED: tuple[str, ...] = (
+    "zion hiking shirt",
+    "pickleball mom",
+    "coffee lover mug",
+    "garden gnome humor",
+    "route sixty six",
+    "funny grandma names",
+    "work from home",
+    "welder humor shirt",
+)
+
+
+def _hot_unrelated() -> list[GuidingTrend]:
+    return [
+        GuidingTrend(query=query, rank_score=9000 - index, last_seen_at=NOW)
+        for index, query in enumerate(_HOT_UNRELATED)
+    ]
+
+
+class TestRelatedGuidingPhrases:
+    def test_a_new_year_trigger_retrieves_six_seven_from_its_alias(self) -> None:
+        trends = [
+            *_hot_unrelated(),
+            GuidingTrend(
+                query="six seven",
+                rank_score=3000,
+                last_seen_at=NOW,
+                aliases=(_NEW_YEAR_ALIAS,),
+            ),
+        ]
+
+        chosen = related_guiding_phrases(
+            trends,
+            ["new years eve shirt"],
+            now=NOW,
+        )
+        queries = [phrase["query"] for phrase in chosen]
+
+        assert "six seven" in queries
+        six_seven = next(phrase for phrase in chosen if phrase["query"] == "six seven")
+        assert _NEW_YEAR_ALIAS in six_seven["aliases"]
+        assert queries[:TOP_GUIDING_TRENDS] == [trend.query for trend in _hot_unrelated()]
+
+    def test_six_seven_outside_the_top_eight_still_reaches_a_new_year_request(self) -> None:
+        trends = [
+            *_hot_unrelated(),
+            GuidingTrend(
+                query="six seven",
+                rank_score=3000,
+                last_seen_at=NOW,
+                aliases=(_NEW_YEAR_ALIAS,),
+            ),
+        ]
+
+        top = top_guiding_trends(trends, now=NOW)
+        chosen = related_guiding_phrases(
+            trends,
+            ["2026 into 2027 meme for new year's eve"],
+            now=NOW,
+            seasonal=True,
+        )
+
+        assert "six seven" not in [trend.query for trend in top]
+        assert "six seven" in [phrase["query"] for phrase in chosen]
+
+    def test_an_unrelated_seed_does_not_drag_in_every_live_phrase(self) -> None:
+        trends = [
+            *_hot_unrelated(),
+            GuidingTrend(
+                query="six seven",
+                rank_score=3000,
+                last_seen_at=NOW,
+                aliases=(_NEW_YEAR_ALIAS,),
+            ),
+            GuidingTrend(
+                query="quiet coffee joke",
+                rank_score=1200,
+                last_seen_at=NOW,
+            ),
+        ]
+
+        chosen = related_guiding_phrases(trends, ["baseball dad"], now=NOW)
+        queries = [phrase["query"] for phrase in chosen]
+
+        assert "six seven" not in queries
+        assert "quiet coffee joke" not in queries
+        assert queries == [trend.query for trend in _hot_unrelated()]
+
+    def test_a_seasonal_brief_keeps_a_live_known_meme_without_word_overlap(self) -> None:
+        trends = [
+            *_hot_unrelated(),
+            GuidingTrend(query="six seven", rank_score=3000, last_seen_at=NOW),
+        ]
+
+        chosen = related_guiding_phrases(
+            trends,
+            ["family gathering"],
+            now=NOW,
+            seasonal=True,
+        )
+
+        assert "six seven" in [phrase["query"] for phrase in chosen]
+
+
+class TestRelatedSeedQueries:
+    def test_a_new_year_request_keeps_matching_active_seeds(self) -> None:
+        seeds = [
+            ("new years eve shirt", "new_years_eve"),
+            ("pickleball mom", None),
+            ("happy new year shirt", "new_years_eve"),
+        ]
+
+        matched = related_seed_queries(seeds, "2026 into 2027 meme for new year's eve")
+
+        assert matched == ["new years eve shirt", "happy new year shirt"]
+
+    def test_an_unrelated_request_matches_no_new_year_seed(self) -> None:
+        seeds = [("new years eve shirt", "new_years_eve"), ("pickleball mom", None)]
+
+        assert related_seed_queries(seeds, "shirt for my daughters first baseball game") == []
+
+    def test_a_shared_year_does_not_pull_in_an_unrelated_seed(self) -> None:
+        seeds = [
+            ("new years eve shirt", "new_years_eve"),
+            ("senior volleyball mom shirt 2027", None),
+        ]
+
+        matched = related_seed_queries(seeds, "2026 into 2027 meme for new year's eve")
+
+        assert matched == ["new years eve shirt"]
 
 
 class _History:
