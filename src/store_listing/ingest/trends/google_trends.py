@@ -24,6 +24,7 @@ from store_listing.orchestration.guiding_trends import (
     canonical_guiding_phrase,
     ensure_guiding_trends_backfilled,
     is_known_phrase,
+    live_guiding_phrase_payloads,
     rank_after_hit,
     should_retire,
     signal_heat,
@@ -485,8 +486,8 @@ class DatabaseClient:
                 )
         return len(quiet)
 
-    def list_top_guiding_trends(self, limit: int = 8) -> list[dict[str, Any]]:
-        """The hottest live guiding phrases after decay."""
+    def _live_guiding_trend_rows(self) -> list[GuidingTrend]:
+        """Live guiding phrases with aliases, before the top-N cut."""
         ensure_guiding_trends_backfilled(self)
         ensure_seed_pool_rescored(self)
         self.decay_and_retire_guiding_trends()
@@ -500,15 +501,27 @@ class DatabaseClient:
                 WHERE retired_at IS NULL
                 """
             )
-            trends = [
-                GuidingTrend(query=str(query), rank_score=int(rank_score), last_seen_at=seen)
+            return [
+                GuidingTrend(
+                    query=str(query),
+                    rank_score=int(rank_score),
+                    last_seen_at=seen,
+                    aliases=tuple(str(alias) for alias in (aliases or [])),
+                )
                 for query, rank_score, seen, aliases in cur.fetchall()
                 if is_known_phrase(str(query))
                 or (query not in rejected and rejected.isdisjoint(aliases or []))
             ]
+
+    def list_live_guiding_trends(self) -> list[dict[str, Any]]:
+        """Every live guiding phrase after decay, with harvested aliases."""
+        return live_guiding_phrase_payloads(self._live_guiding_trend_rows())
+
+    def list_top_guiding_trends(self, limit: int = 8) -> list[dict[str, Any]]:
+        """The hottest live guiding phrases after decay."""
         return [
             {"query": trend.query, "rank_score": trend.rank_score}
-            for trend in top_guiding_trends(trends, limit=limit)
+            for trend in top_guiding_trends(self._live_guiding_trend_rows(), limit=limit)
         ]
 
     def _observe_harvested_query(

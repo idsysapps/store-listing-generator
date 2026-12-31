@@ -21,6 +21,7 @@ from store_listing.orchestration.brief_prompts import (
     product_catalog,
 )
 from store_listing.orchestration.content_scope import content_rejection
+from store_listing.orchestration.context_seeds import get_upcoming_events
 from store_listing.orchestration.copy_modes import (
     CAPTION,
     NO_TEXT,
@@ -36,6 +37,11 @@ from store_listing.orchestration.design_briefs import (
     assign_batch_templates,
     headline_for_text_only,
     merchandise_rejection,
+)
+from store_listing.orchestration.guiding_trends import (
+    related_guiding_phrases,
+    related_seed_queries,
+    trends_from_payloads,
 )
 from store_listing.orchestration.headline_voice import normalise_voice, screen_text
 from store_listing.orchestration.idea_devices import device_for, idea_device_rules
@@ -91,8 +97,11 @@ def _system_prompt(enabled: Sequence[str] | None, personal_use: bool) -> str:
         "- kicker_text and tagline_text are optional shirt lines.\n"
         "- scene_description is an isolated illustration of the idea, with no lettering "
         "and no product mockup.\n"
-        "- Live guiding trends are optional flavor. Keep the design request as the "
-        "subject. Use a popular phrase when it fits. Do not drop the requested subject.\n\n"
+        "- The design request is the trigger. Related seeds, upcoming events, and live "
+        "guiding trends are context. When a related live phrase makes a better joke "
+        "with that request, merge them into one idea: the headline, kicker, and "
+        "tagline may carry the combined joke. Leave a phrase unused when it does not "
+        "fit. One brief, one joke.\n\n"
     )
     personal_use_rules = ""
     introduction = "You turn one design request into a print-ready design brief.\n\n"
@@ -172,6 +181,8 @@ def build_custom_brief_prompt(
     personal_use: bool = False,
     enabled: Sequence[str] | None = None,
     guiding_trends: Sequence[dict[str, Any]] | None = None,
+    related_seeds: Sequence[str] | None = None,
+    upcoming_events: Sequence[dict[str, Any]] | None = None,
 ) -> list[dict[str, str]]:
     prompt = _system_prompt(enabled, personal_use)
     today = datetime.now(tz=UTC).strftime("%Y-%m-%d")
@@ -184,24 +195,44 @@ def build_custom_brief_prompt(
         instruction = (
             "Write one print-ready design brief for this design request. "
             "Decide whether the shirt needs a headline. "
+            "If a related live phrase and this request make one joke, write that "
+            "combined joke as the shirt copy. "
             "Write a visual scene for the illustration."
         )
         idea_label = "Design request"
-    trend_block = ""
-    if not personal_use and guiding_trends:
-        lines = [
-            "Live guiding trends. Use them only when they fit. Do not drop the requested subject."
-        ]
-        for trend in guiding_trends:
-            query = trend.get("query")
-            if query:
-                lines.append(f"- {query} (rank={trend.get('rank_score', 0)})")
-        trend_block = "\n".join(lines) + "\n\n"
+    context_block = ""
+    if not personal_use:
+        lines: list[str] = []
+        if related_seeds:
+            lines.append("Related active seeds:")
+            lines.extend(f"- {seed}" for seed in related_seeds if seed)
+        if upcoming_events:
+            lines.append("Upcoming events:")
+            for event in upcoming_events:
+                name = event.get("name")
+                if name:
+                    lines.append(f"- {name} (days_until={event.get('days_until', 0)})")
+        if guiding_trends:
+            lines.append(
+                "Live guiding trends. Merge a related phrase with the request when "
+                "that combination is the joke. Leave it unused when it does not fit."
+            )
+            for trend in guiding_trends:
+                query = trend.get("query")
+                if not query:
+                    continue
+                line = f"- {query} (rank={trend.get('rank_score', 0)})"
+                aliases = trend.get("aliases")
+                if isinstance(aliases, list) and aliases:
+                    line += " aliases: " + "; ".join(str(alias) for alias in aliases if alias)
+                lines.append(line)
+        if lines:
+            context_block = "\n".join(lines) + "\n\n"
     user_content = (
         f"Today's date: {today}\n"
         f"{idea_label}: {description}\n"
         f"Requested product type: {product_type}\n\n"
-        f"{trend_block}"
+        f"{context_block}"
         f"{instruction}"
     )
     return [
@@ -599,23 +630,59 @@ def create_custom_brief(
     _watch_phase(watch, "writing")
 
     guiding_trends: list[dict[str, Any]] = []
+    related_seeds: list[str] = []
+    upcoming_events: list[dict[str, Any]] = []
     if not personal_use:
-        loader = getattr(db_client, "list_top_guiding_trends", None)
+        upcoming_events = get_upcoming_events(datetime.now(tz=UTC).date())
+        live_loader = getattr(db_client, "list_live_guiding_trends", None)
+        top_loader = getattr(db_client, "list_top_guiding_trends", None)
         try:
-            raw_trends = loader() if callable(loader) else []
+            raw_live = live_loader() if callable(live_loader) else []
         except Exception as exc:  # noqa: BLE001
-            logger.warning("Could not load guiding trends for the custom brief: %s", exc)
-            raw_trends = []
-        if isinstance(raw_trends, list):
-            guiding_trends = [
-                trend for trend in raw_trends if isinstance(trend, dict) and trend.get("query")
-            ]
+            logger.warning("Could not load live guiding trends for the custom brief: %s", exc)
+            raw_live = []
+        if isinstance(raw_live, list) and raw_live:
+            triggers = [words, *(event.get("name", "") for event in upcoming_events)]
+            guiding_trends = related_guiding_phrases(
+                trends_from_payloads(
+                    [trend for trend in raw_live if isinstance(trend, dict) and trend.get("query")]
+                ),
+                [trigger for trigger in triggers if isinstance(trigger, str)],
+                seasonal=True,
+            )
+        else:
+            try:
+                raw_trends = top_loader() if callable(top_loader) else []
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Could not load guiding trends for the custom brief: %s", exc)
+                raw_trends = []
+            if isinstance(raw_trends, list):
+                guiding_trends = [
+                    trend for trend in raw_trends if isinstance(trend, dict) and trend.get("query")
+                ]
+        seed_loader = getattr(db_client, "list_active_seeds", None)
+        try:
+            raw_seeds = seed_loader() if callable(seed_loader) else []
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Could not load active seeds for the custom brief: %s", exc)
+            raw_seeds = []
+        if isinstance(raw_seeds, list):
+            related_seeds = related_seed_queries(
+                [
+                    (str(seed.query), getattr(seed, "theme", None))
+                    for seed in raw_seeds
+                    if getattr(seed, "query", None)
+                ],
+                words,
+            )
     messages = build_custom_brief_prompt(
         description,
         product_type,
         personal_use=personal_use,
         enabled=enabled,
         guiding_trends=guiding_trends,
+        related_seeds=related_seeds,
+        upcoming_events=upcoming_events,
     )
 
     raw, error = create_answer(llm_completions, model, messages, "custom_brief", temperature=0)

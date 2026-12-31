@@ -72,6 +72,7 @@ from store_listing.orchestration.design_templates import (
     canvas_size,
     resolve_template,
 )
+from store_listing.orchestration.guiding_trends import related_guiding_phrases, trends_from_payloads
 from store_listing.orchestration.headline_voice import DEFAULT_VOICE, normalise_voice, screen_text
 from store_listing.orchestration.idea_devices import (
     device_for,
@@ -185,9 +186,11 @@ def system_prompt(enabled: Sequence[str] | None = None) -> str:
         "trend signals)\n"
         "- source_seed_ids: array of seed IDs from the input that inspired this brief\n\n"
         "GUIDING TRENDS: guiding_trends are phrases that are popular right now. "
-        "Keep the seed as the subject. Use a guiding phrase when it fits the shirt, "
-        "audience, or season. Leave it unused when it does not fit. Do not replace "
-        "the seed with the trend.\n\n"
+        "The seed or upcoming event is the trigger. When a related live phrase "
+        "makes a better joke with that trigger, merge them into one idea: the "
+        "concept, headline, kicker, and tagline may carry the combined joke. "
+        "Leave the phrase unused when it does not fit. One brief, one joke. "
+        "Do not paste two unrelated trends onto one shirt.\n\n"
         f"{layout_rules(types)}\n"
         f"{dtf_rules(types)}\n"
         f"{copy_mode_rules()}\n"
@@ -735,9 +738,7 @@ def build_brief_prompt(
     }
     if guiding_trends:
         payload["guiding_trends"] = [
-            {"query": trend.get("query"), "rank_score": trend.get("rank_score")}
-            for trend in guiding_trends
-            if trend.get("query")
+            _guiding_trend_payload(trend) for trend in guiding_trends if trend.get("query")
         ]
 
     if recent_concepts:
@@ -1239,9 +1240,21 @@ def offered_materials(
     return db_client.list_active_materials()
 
 
-def _load_guiding_trends(db_client: DesignBriefDBClient) -> list[dict[str, Any]]:
-    """The hottest live phrases, or an empty list when the store cannot load them."""
-    loader = getattr(db_client, "list_top_guiding_trends", None)
+def _guiding_trend_payload(trend: dict[str, Any]) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "query": trend.get("query"),
+        "rank_score": trend.get("rank_score"),
+    }
+    aliases = trend.get("aliases")
+    if isinstance(aliases, list) and aliases:
+        payload["aliases"] = aliases
+    return payload
+
+
+def _load_raw_guiding_trends(
+    db_client: DesignBriefDBClient, method_name: str
+) -> list[dict[str, Any]]:
+    loader = getattr(db_client, method_name, None)
     if not callable(loader):
         return []
     try:
@@ -1252,6 +1265,29 @@ def _load_guiding_trends(db_client: DesignBriefDBClient) -> list[dict[str, Any]]
     if not isinstance(raw, list):
         return []
     return [trend for trend in raw if isinstance(trend, dict) and trend.get("query")]
+
+
+def _load_guiding_trends(
+    db_client: DesignBriefDBClient,
+    candidates: Sequence[BriefableCandidate] | None = None,
+    context: Sequence[dict[str, Any]] | None = None,
+    today: date | None = None,
+) -> list[dict[str, Any]]:
+    """Live phrases for a brief batch, including related phrases outside the top list."""
+    live = _load_raw_guiding_trends(db_client, "list_live_guiding_trends")
+    if live:
+        triggers = [candidate.query for candidate in candidates or ()]
+        triggers.extend(
+            str(event.get("name")) for event in context or () if isinstance(event.get("name"), str)
+        )
+        moment = datetime.combine(today, datetime.min.time(), tzinfo=UTC) if today else None
+        return related_guiding_phrases(
+            trends_from_payloads(live, now=moment),
+            triggers,
+            now=moment,
+            seasonal=bool(context),
+        )
+    return _load_raw_guiding_trends(db_client, "list_top_guiding_trends")
 
 
 def _event_themes_of(
@@ -1320,7 +1356,7 @@ def generate_design_briefs(
     # so it writes something else, and a repeat is dropped afterwards
     # (issue #270).
     recent_concepts = list(db_client.list_recent_brief_concepts(BRIEF_CONCEPT_COOLDOWN_DAYS) or [])
-    guiding_trends = _load_guiding_trends(db_client)
+    guiding_trends = _load_guiding_trends(db_client, candidates, context, today)
     messages = build_brief_prompt(
         candidates,
         context,
