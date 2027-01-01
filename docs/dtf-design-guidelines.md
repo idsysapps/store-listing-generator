@@ -41,8 +41,14 @@ needs.
   above or below the art when the subject reaches into the template's clear
   zone. A clear template zone is kept as it is; if the ink leaves no clear
   band, the template zone is the fallback.
-- `build_flux_prompt` asks for an isolated subject with no printed background
-  or backdrop.
+- `build_flux_prompt` asks for the pictured subject as isolated print artwork
+  on magenta. It does not tell the image model to draw the shirt, tote, or
+  mockup. "The garment is the background" means transparent pixels, so the
+  real shirt colour shows through. A drawn garment would print as a
+  shirt-shaped patch of ink.
+- Every DTF render is rejected when the magenta key covers too little of the
+  frame. That catches a product photo before background removal. A silhouette
+  brief then keys the magenta locally; other DTF briefs still use BiRefNet.
 - The brief prompt carries `DTF_RULES`: the garment is the background, keep the
   ink to the subject/words/carriers, and use negative space.
 - The text compositor only draws a solid bar when the text plan needs a
