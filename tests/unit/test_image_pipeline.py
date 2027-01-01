@@ -37,6 +37,15 @@ def _real_png(
     return buf.getvalue()
 
 
+def _magenta_mark(color: str) -> bytes:
+    """A DTF raw render: magenta key with a small subject in the centre."""
+    image = Image.new("RGB", (64, 64), (255, 0, 255))
+    ImageDraw.Draw(image).rectangle((24, 24, 40, 40), fill=color)
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
 def _isolated_mark() -> bytes:
     """A small dark mark. Most of the canvas is the garment, so the print gate passes."""
     image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
@@ -464,10 +473,9 @@ class TestGenerateImagesForBriefs:
                 )
             ]
         )
-        comfyui = _comfyui_client(raw=_real_png(), transparent=_real_png())
-        comfyui.generate_qwen_image.return_value = ComfyUIResult(
-            image_bytes=_real_png(), prompt_id="q"
-        )
+        magenta = _real_png(color=(255, 0, 255, 255))
+        comfyui = _comfyui_client(raw=magenta, transparent=_real_png())
+        comfyui.generate_qwen_image.return_value = ComfyUIResult(image_bytes=magenta, prompt_id="q")
 
         generate_images_for_briefs(db_client=db, comfyui_client=comfyui, s3_client=MagicMock())
 
@@ -1647,6 +1655,48 @@ class TestArtworkGate:
 
         second_prompt = comfyui.generate_image.call_args_list[1].kwargs["prompt"]
         assert "no bag" in second_prompt.lower()
+        assert "no object" not in second_prompt.lower()
+        assert "keep the same" in second_prompt.lower()
+        assert "people" in second_prompt.lower()
+        assert "no person" not in second_prompt.lower()
+        assert "a skeleton doing yoga on a beach towel" in second_prompt.lower()
+
+    def test_a_worn_shirt_retry_keeps_the_pictured_people(self) -> None:
+        shirt = Image.new("RGB", (64, 64), (20, 20, 20))
+        shirt_buf = BytesIO()
+        shirt.save(shirt_buf, format="PNG")
+        magenta = _magenta_mark("navy")
+        db = _mock_db_client(
+            briefs=[
+                _brief(
+                    product_type="dtf_apparel",
+                    layout_type="full_bleed",
+                    copy_mode="no_text",
+                    headline_text=None,
+                    tagline_text=None,
+                    scene_description="a family looking at mountains",
+                )
+            ]
+        )
+        comfyui = _comfyui_client(raw=magenta, transparent=_isolated_mark())
+        comfyui.generate_qwen_image.side_effect = [
+            ComfyUIResult(image_bytes=shirt_buf.getvalue(), prompt_id="q1"),
+            ComfyUIResult(image_bytes=magenta, prompt_id="q2"),
+        ]
+
+        result = generate_images_for_briefs(
+            db_client=db, comfyui_client=comfyui, s3_client=MagicMock(), bucket="test-bucket"
+        )
+
+        assert result["images_generated"] == 1
+        assert comfyui.generate_qwen_image.call_count == 2
+        second_prompt = comfyui.generate_qwen_image.call_args_list[1].kwargs["prompt"].lower()
+        assert "a family looking at mountains" in second_prompt
+        assert "keep the same" in second_prompt
+        assert "no person" not in second_prompt
+        assert "no body" not in second_prompt
+        assert "no shirt" in second_prompt
+        assert "no mockup" in second_prompt
 
     def test_a_product_artwork_is_never_uploaded(self) -> None:
         db = _mock_db_client(briefs=[_brief()])
@@ -1687,6 +1737,29 @@ class TestArtworkGate:
         call = db.update_brief_image_status.call_args.kwargs
         assert call["status"] == "needs_attention"
         assert "product" in (call["error"] or "").lower()
+
+    def test_a_product_rewrite_keeps_the_same_subject(self) -> None:
+        db = _mock_db_client(briefs=[_brief(layout_type="text_top", headline_text="SPOOKY SEASON")])
+        reasons: list[str] = []
+
+        def rewrite(_row: dict[str, Any], reason: str) -> str:
+            reasons.append(reason)
+            return "a skeleton doing yoga beside a jack-o-lantern"
+
+        generate_images_for_briefs(
+            db_client=db,
+            comfyui_client=_comfyui_client(),
+            s3_client=MagicMock(),
+            bucket="test-bucket",
+            artwork_validator=_artwork_validator("product", "product", "artwork"),
+            brief_rewriter=rewrite,
+        )
+
+        assert len(reasons) == 1
+        lowered = reasons[0].lower()
+        assert "same subject" in lowered
+        assert "mockup" in lowered
+        assert "update the scene" not in lowered
 
     def test_an_unknown_verdict_keeps_the_image(self) -> None:
         db = _mock_db_client(briefs=[_brief()])
@@ -2606,8 +2679,8 @@ class TestCandidateSelection:
         db = _mock_db_client(briefs=[self._row()])
         comfy = _comfyui_client()
         comfy.generate_qwen_image.side_effect = [
-            ComfyUIResult(image_bytes=_real_png(color="red")),
-            ComfyUIResult(image_bytes=_real_png(color="blue")),
+            ComfyUIResult(image_bytes=_magenta_mark("red")),
+            ComfyUIResult(image_bytes=_magenta_mark("blue")),
         ]
         comfy.remove_background.side_effect = [
             ComfyUIResult(image_bytes=_real_png()),
@@ -2631,7 +2704,7 @@ class TestCandidateSelection:
         # blue, so the uploaded artwork must be blue, not red.
         body = s3.put_object.call_args_list[0].kwargs["Body"]
         with Image.open(BytesIO(body)) as uploaded:
-            pixel = uploaded.convert("RGB").getpixel((0, 0))
+            pixel = uploaded.convert("RGB").getpixel((32, 32))
         assert isinstance(pixel, tuple)
         red, green, blue = pixel
         assert blue > red

@@ -2133,24 +2133,40 @@ def _lettering_rewrite_messages(
     """
     scene = (str(brief_row.get("scene_description") or "")).strip()
     headline = brief_row.get("headline_text") or "none"
-    system = (
-        "The image model drew writing or a product mockup into this design. Write a "
-        "different flat-graphic picture of the same idea.\n"
-        f"{reason}\n"
-        'Return ONLY JSON: {"scene_description": "..."}.\n'
-        "One sentence, under 35 words. No signs, labels, badges, menus, screens, "
-        "newspapers, packaging, or anything a person would read. For clocks, dials, "
-        "gauges, or calendars, explicitly specify blank, numeral-free faces with no "
-        "digits or numbers. Do not put the "
-        "headline in the scene. Do not return the previous scene. Do not name the "
-        "product the design is printed on.\n"
-    )
+    product_mockup = "mockup" in reason.lower() or "product photo" in reason.lower()
+    if product_mockup:
+        system = (
+            "The image model drew a product mockup around this design. Keep the "
+            "same subject. Remove only the product or mockup framing: no shirt, "
+            "no tote, no bag, no garment. Write the pictured design as isolated "
+            "print artwork.\n"
+            f"{reason}\n"
+            'Return ONLY JSON: {"scene_description": "..."}.\n'
+            "One sentence, under 35 words. Keep the same subject, objects, and "
+            "people. Do not invent a different picture. Do not put the headline "
+            "in the scene. Do not name the product the design is printed on.\n"
+        )
+        previous = f"Previous scene, keep this subject: {scene}"
+    else:
+        system = (
+            "The image model drew writing or a product mockup into this design. Write a "
+            "different flat-graphic picture of the same idea.\n"
+            f"{reason}\n"
+            'Return ONLY JSON: {"scene_description": "..."}.\n'
+            "One sentence, under 35 words. No signs, labels, badges, menus, screens, "
+            "newspapers, packaging, or anything a person would read. For clocks, dials, "
+            "gauges, or calendars, explicitly specify blank, numeral-free faces with no "
+            "digits or numbers. Do not put the "
+            "headline in the scene. Do not return the previous scene. Do not name the "
+            "product the design is printed on.\n"
+        )
+        previous = f"Previous scene, which failed and must not be repeated: {scene}"
     user = (
         f"Idea: {brief_row.get('concept') or 'the design'}. "
         f"Headline, which must NOT appear in the picture: {headline}. "
         f"Voice: {brief_row.get('voice') or 'deadpan'}. "
         f"Look: {brief_row.get('style_preset') or brief_row.get('visual_style') or 'the look'}.\n"
-        f"Previous scene, which failed and must not be repeated: {scene}"
+        f"{previous}"
     )
     return [
         {"role": "system", "content": system},
@@ -2214,7 +2230,8 @@ def rewrite_lettered_brief(
         logger.warning("The lettering rewrite was rejected: %s", scene_reason)
         return None
     current = strip_lettering((str(brief_row.get("scene_description") or "")).strip())
-    if _scene_identity(scene) == _scene_identity(current):
+    product_mockup = "mockup" in reason.lower() or "product photo" in reason.lower()
+    if not product_mockup and _scene_identity(scene) == _scene_identity(current):
         logger.warning(
             "The lettering rewrite repeated the scene of brief %s: %s",
             brief_row.get("id"),

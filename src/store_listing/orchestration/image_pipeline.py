@@ -1297,10 +1297,7 @@ def _generate_single_brief(
                         "Brief %d: the artwork came back as a worn shirt, retrying",
                         brief_id,
                     )
-                    retry_hint = (
-                        f"{ARTWORK_RETRY_HINT} A flat graphic centered on solid pure "
-                        "magenta. No person, no body, no clothing, no fabric."
-                    )
+                    retry_hint = ARTWORK_RETRY_HINT
                     continue
             logger.warning(
                 "Image generation failed for brief %d: %s",
@@ -1334,9 +1331,8 @@ def _generate_single_brief(
                     retry_hint = ARTWORK_RETRY_HINT
                     continue
                 message = (
-                    "The illustration came back as a product or mockup. Update the "
-                    "scene to a flat graphic with no product, mockup or product photo, "
-                    "then regenerate."
+                    "The illustration came back as a product or mockup. Keep the same "
+                    "subject and remove only the product or mockup framing, then regenerate."
                 )
                 if (
                     _scene_rewritten_for_lettering(

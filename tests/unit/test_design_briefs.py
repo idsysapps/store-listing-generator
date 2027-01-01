@@ -2891,6 +2891,22 @@ class TestRewriteLetteredBrief:
         assert "badges" in system
         assert "lettering" in system
 
+    def test_a_product_mockup_rewrite_keeps_the_same_subject(self) -> None:
+        llm = self._llm(self._answer("a family looking at mountains, no shirt"))
+        reason = (
+            "The illustration came back as a product or mockup. Keep the same "
+            "subject and remove only the product or mockup framing, then regenerate."
+        )
+
+        rewritten = rewrite_lettered_brief(llm, "briefs-model", self._row(), reason)
+
+        assert rewritten is not None
+        messages = llm.with_raw_response.create.call_args.kwargs["messages"]
+        system = messages[0]["content"].lower()
+        assert "same subject" in system
+        assert "mockup" in system
+        assert "different flat-graphic picture" not in system
+
     def test_an_unreadable_answer_does_not_rewrite_the_brief(self) -> None:
         choice = MagicMock()
         choice.message.content = "not json"

@@ -143,8 +143,11 @@ SURFACE_PROMPTS: dict[str, str] = {
 DESIGN_ONLY = "print artwork only, the graphic that gets printed, not the object it is printed on"
 
 # What the retry asks for when the artwork came back as a product.
+# The pictured objects stay: a mug, a clock, or a tool can be the design.
 ARTWORK_RETRY_HINT = (
-    "Only the flat graphic: no bag, no tote, no pouch, no garment, no product, no object."
+    "Draw the pictured graphic alone, isolated on magenta. Keep the same "
+    "subject, objects, and people. No bag, no tote, no pouch, no garment, "
+    "no shirt, no mockup, no product photo."
 )
 
 # The artwork must not carry words: the text of the design is drawn on it
@@ -335,6 +338,15 @@ def build_flux_prompt(brief: DesignBrief) -> str:
             "No person, no body, no face, no hands, no clothing, no fabric, "
             "no collar, no sleeves, no mockup, no product photo."
         )
+    elif brief.product_type == "dtf_apparel":
+        # Qwen reads "on the garment" as an instruction to draw the shirt.
+        # Keep the pictured subject, including people the scene asked for,
+        # and forbid only the blank the design is printed on.
+        parts.append(
+            "Print artwork of the pictured subject only, isolated on magenta. "
+            "No shirt, no tote, no mockup, no collar, no sleeves, no garment, "
+            "no product photo."
+        )
     parts.append(f"{DESIGN_ONLY}: {scene}.")
     if silhouette is not None and silhouette.id == "pun_frame":
         parts.append(
@@ -382,16 +394,15 @@ def build_flux_prompt(brief: DesignBrief) -> str:
         # The magenta backdrop is a key, not printed. The design itself must
         # not paint a backdrop behind the subject (issue #288).
         parts.append(
-            "Isolated on the garment: no printed background, no backdrop, no scene "
-            "behind the subject; the garment colour is the background."
+            "Isolated on magenta: no printed background, no backdrop, no scene "
+            "behind the subject; unprinted areas stay empty."
         )
         parts.append("The magenta is only the empty key backdrop, never a colour in the artwork.")
         if is_dark_garment(brief.garment_color):
             parts.append(
-                f"The print is for a {brief.garment_color} garment. Draw the design in "
-                "light cream/white highlights and lines; do not fill large areas with "
-                "black. Do not paint a black or dark background: the only background "
-                "is the magenta key."
+                "Draw the design in light cream/white highlights and lines; do not "
+                "fill large areas with black. Do not paint a black or dark "
+                "background: the only background is the magenta key."
             )
 
     if template_id == "full_bleed":
@@ -418,25 +429,29 @@ def build_flux_prompt(brief: DesignBrief) -> str:
         composition = (
             composition.replace(
                 "the artwork fills the whole canvas edge to edge",
-                "the subject is isolated on the garment, with the garment colour around it",
+                "the subject is isolated on magenta; unprinted areas stay empty",
             )
             .replace(
                 "covers the whole canvas edge to edge",
-                "is isolated on the garment, with the garment colour around it",
+                "is isolated on magenta; unprinted areas stay empty",
             )
             .replace(
                 "a wide full-bleed scene that fills the canvas edge to edge, no border and no empty margin",
-                "the subject is isolated on the garment, with the garment colour around it",
+                "the subject is isolated on magenta; unprinted areas stay empty",
             )
             .replace(
                 "the subject cropped by the frame and filling the whole canvas, no border and no empty margin",
-                "the subject is isolated on the garment, with the garment colour around it",
+                "the subject is isolated on magenta; unprinted areas stay empty",
             )
             .replace(
                 "an all-over repeating pattern that covers the whole canvas edge to edge, "
                 "no border and no empty margin",
-                "an all-over pattern of isolated motifs, with the garment colour showing "
-                "between them",
+                "an all-over pattern of isolated motifs, with empty unprinted space between them",
+            )
+            .replace(
+                "the motif repeated and scattered across the whole canvas edge to edge, "
+                "no border and no empty margin",
+                "isolated motifs scattered on magenta; unprinted areas stay empty",
             )
         )
     carrier = brief.text_plan is not None and brief.text_plan.needs_carrier
@@ -646,18 +661,23 @@ def generate_image(
     image_bytes = raw_bytes
     background_removed = False
 
-    if brief.silhouette and brief.product_type == "dtf_apparel":
+    if brief.product_type == "dtf_apparel":
         # BiRefNet treats a worn shirt as the subject and either keeps the
         # person or throws the drawing away. A real print is mostly magenta;
-        # a mockup is not. The magenta is then keyed locally.
+        # a mockup is not. Silhouette briefs then key magenta locally.
         try:
             share = magenta_share(raw_bytes)
         except OSError as e:
+            if brief.silhouette:
+                logger.warning("Cannot measure the magenta backdrop: %s", e)
+                return ImageResult(
+                    image_bytes=None, prompt=prompt, raw_bytes=raw_bytes, error=str(e)
+                )
             logger.warning("Cannot measure the magenta backdrop: %s", e)
-            return ImageResult(image_bytes=None, prompt=prompt, raw_bytes=raw_bytes, error=str(e))
-        if share < 0.42:
+            share = None
+        if share is not None and share < 0.42:
             logger.warning(
-                "Silhouette render is a mockup (magenta share %.2f), rejecting it",
+                "DTF render is a mockup (magenta share %.2f), rejecting it",
                 share,
             )
             return ImageResult(
@@ -669,6 +689,8 @@ def generate_image(
                     f"only {share:.0%} of the frame"
                 ),
             )
+
+    if brief.silhouette and brief.product_type == "dtf_apparel":
         try:
             image_bytes = clear_edge_plate(
                 key_out_background(raw_bytes, key_colour=backdrop_key_colour(raw_bytes))

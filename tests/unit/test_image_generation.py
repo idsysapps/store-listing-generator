@@ -17,6 +17,7 @@ from store_listing.orchestration.design_templates import (
     TEMPLATES,
 )
 from store_listing.orchestration.image_generation import (
+    ARTWORK_RETRY_HINT,
     LIGHT_INK,
     PromptBuildError,
     build_flux_prompt,
@@ -134,10 +135,12 @@ class TestBuildFluxPrompt:
         assert "filling the design area" not in prompt
 
     def test_a_dtf_prompt_keeps_the_garment_as_the_background(self) -> None:
-        prompt = build_flux_prompt(_make_brief())
+        prompt = build_flux_prompt(_make_brief()).lower()
 
         assert "no printed background" in prompt
-        assert "garment colour is the background" in prompt
+        assert "garment colour is the background" not in prompt
+        assert "isolated on the garment" not in prompt
+        assert "magenta" in prompt
 
     def test_a_dtf_prompt_does_not_ask_for_a_sticker_or_a_full_bleed_plate(self) -> None:
         prompt = build_flux_prompt(
@@ -145,8 +148,9 @@ class TestBuildFluxPrompt:
         )
 
         assert "sticker illustration" not in prompt
-        assert "the subject is isolated on the garment" in prompt
+        assert "the subject is isolated on the garment" not in prompt
         assert "fills the whole canvas edge to edge" not in prompt
+        assert "isolated on magenta" in prompt.lower()
 
     def test_an_art_only_dtf_prompt_is_not_a_full_bleed_plate(self) -> None:
         prompt = build_flux_prompt(
@@ -160,7 +164,50 @@ class TestBuildFluxPrompt:
 
         assert "full-bleed" not in prompt.lower()
         assert "edge to edge" not in prompt.lower()
-        assert "garment colour around it" in prompt
+        assert "garment colour around it" not in prompt
+        assert "isolated on magenta" in prompt.lower()
+
+    def test_a_no_silhouette_dtf_prompt_keeps_the_scene_and_forbids_the_blank(self) -> None:
+        scene = (
+            "a family with pour-over coffee gear, a woman, a man, and a boy "
+            "standing beside glass carafes"
+        )
+        prompt = build_flux_prompt(
+            _make_brief(
+                layout_type="full_bleed",
+                copy_mode="no_text",
+                headline_text=None,
+                tagline_text=None,
+                scene_description=scene,
+            )
+        ).lower()
+
+        assert scene in prompt
+        assert "print artwork" in prompt
+        assert "magenta" in prompt
+        for forbidden in (
+            "isolated on the garment",
+            "garment colour is the background",
+            "garment colour around it",
+        ):
+            assert forbidden not in prompt
+        for blank in ("no shirt", "no tote", "no mockup", "no collar", "no sleeves"):
+            assert blank in prompt
+        assert "no person" not in prompt
+        assert "no face" not in prompt
+        assert "no hands" not in prompt
+
+    def test_the_product_retry_hint_keeps_the_pictured_objects(self) -> None:
+        hint = ARTWORK_RETRY_HINT.lower()
+
+        assert "no garment" in hint
+        assert "no tote" in hint
+        assert "no mockup" in hint
+        assert "no object" not in hint
+        assert "keep the same" in hint
+        assert "people" in hint
+        assert "objects" in hint
+        assert "no person" not in hint
 
     def test_a_dtf_negative_keeps_the_background_and_sticker_border_out(self) -> None:
         negative = build_negative_prompt(_make_brief())
@@ -215,6 +262,8 @@ class TestBuildFluxPrompt:
         assert "black areas are the shirt" not in prompt
         assert "do not paint a black" in prompt.lower()
         assert "only background is the magenta key" in prompt.lower()
+        assert "the print is for a jet black garment" not in prompt.lower()
+        assert "draw a shirt" not in prompt.lower()
 
     def test_a_light_garment_does_not_get_the_dark_rule(self) -> None:
         brief = _make_brief(
@@ -492,6 +541,27 @@ class TestGenerateImage:
 
         assert result.image_bytes == b"raw-bytes"
         assert result.raw_bytes == b"raw-bytes"
+
+    def test_a_no_silhouette_mockup_is_rejected_before_the_cutout(self) -> None:
+        shirt = Image.new("RGB", (40, 40), (180, 90, 40))
+        buffer = io.BytesIO()
+        shirt.save(buffer, format="PNG")
+        client = _client(image_bytes=buffer.getvalue())
+        brief = _make_brief(
+            product_type="dtf_apparel",
+            layout_type="full_bleed",
+            headline_text=None,
+            tagline_text=None,
+            copy_mode="no_text",
+            scene_description="a family looking at mountains",
+        )
+
+        result = generate_image(brief, comfyui_client=client)
+
+        assert result.image_bytes is None
+        assert result.error is not None
+        assert "product photo" in result.error
+        client.remove_background.assert_not_called()
 
     def test_a_silhouette_mockup_is_rejected_before_the_cutout(self) -> None:
         shirt = Image.new("RGB", (40, 40), (180, 90, 40))
