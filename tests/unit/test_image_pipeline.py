@@ -1661,6 +1661,31 @@ class TestArtworkGate:
         assert "no person" not in second_prompt.lower()
         assert "a skeleton doing yoga on a beach towel" in second_prompt.lower()
 
+    def test_a_dtf_retry_adds_no_people_or_products_to_an_object_scene(self) -> None:
+        db = _mock_db_client(
+            briefs=[
+                _brief(
+                    product_type="dtf_apparel",
+                    copy_mode="no_text",
+                    scene_description="a mountain peak",
+                )
+            ]
+        )
+        comfyui = _comfyui_client(raw=_magenta_mark("navy"), transparent=_isolated_mark())
+
+        generate_images_for_briefs(
+            db_client=db,
+            comfyui_client=comfyui,
+            s3_client=MagicMock(),
+            bucket="test-bucket",
+            artwork_validator=_artwork_validator("product", "artwork"),
+        )
+
+        second_prompt = comfyui.generate_qwen_image.call_args_list[1].kwargs["prompt"].lower()
+        assert "keep the same" in second_prompt
+        for word in ("people", "person", "shirt", "tote", "mockup"):
+            assert word not in second_prompt
+
     def test_a_worn_shirt_retry_keeps_the_pictured_people(self) -> None:
         shirt = Image.new("RGB", (64, 64), (20, 20, 20))
         shirt_buf = BytesIO()
@@ -1695,8 +1720,7 @@ class TestArtworkGate:
         assert "keep the same" in second_prompt
         assert "no person" not in second_prompt
         assert "no body" not in second_prompt
-        assert "no shirt" in second_prompt
-        assert "no mockup" in second_prompt
+        assert "modest everyday clothes" in second_prompt
 
     def test_a_product_artwork_is_never_uploaded(self) -> None:
         db = _mock_db_client(briefs=[_brief()])

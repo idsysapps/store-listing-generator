@@ -73,9 +73,9 @@ from store_listing.orchestration.hero_descriptor import (
     descriptor_enabled,
 )
 from store_listing.orchestration.image_generation import (
-    ARTWORK_RETRY_HINT,
     NO_LETTERING_RETRY_HINT,
     ImageResult,
+    artwork_retry_hint,
     font_colour,
     generate_image,
     is_dark_garment,
@@ -1297,7 +1297,7 @@ def _generate_single_brief(
                         "Brief %d: the artwork came back as a worn shirt, retrying",
                         brief_id,
                     )
-                    retry_hint = ARTWORK_RETRY_HINT
+                    retry_hint = artwork_retry_hint(brief)
                     continue
             logger.warning(
                 "Image generation failed for brief %d: %s",
@@ -1328,7 +1328,7 @@ def _generate_single_brief(
                     logger.warning(
                         "Brief %d: the artwork came back as a product, retrying", brief_id
                     )
-                    retry_hint = ARTWORK_RETRY_HINT
+                    retry_hint = artwork_retry_hint(brief)
                     continue
                 message = (
                     "The illustration came back as a product or mockup. Keep the same "

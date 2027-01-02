@@ -102,6 +102,7 @@ from store_listing.orchestration.pricing import (
     policy_from_env,
 )
 from store_listing.orchestration.promotion import ORIGIN_TREND
+from store_listing.orchestration.scene_cleanup import without_backdrop
 from store_listing.orchestration.scene_text import strip_lettering
 from store_listing.orchestration.seed_curation import (
     PRODUCT_TAGS,
@@ -2142,9 +2143,11 @@ def _lettering_rewrite_messages(
             "print artwork.\n"
             f"{reason}\n"
             'Return ONLY JSON: {"scene_description": "..."}.\n'
-            "One sentence, under 35 words. Keep the same subject, objects, and "
-            "people. Do not invent a different picture. Do not put the headline "
-            "in the scene. Do not name the product the design is printed on.\n"
+            "One sentence, under 35 words. Keep the same subject. Do not add people "
+            "the previous scene does not show. Leave out any background, backdrop, "
+            "or sky behind the subject. Do not invent a different picture. Do not "
+            "put the headline in the scene. Do not name the product the design is "
+            "printed on.\n"
         )
         previous = f"Previous scene, keep this subject: {scene}"
     else:
@@ -2231,6 +2234,8 @@ def rewrite_lettered_brief(
         return None
     current = strip_lettering((str(brief_row.get("scene_description") or "")).strip())
     product_mockup = "mockup" in reason.lower() or "product photo" in reason.lower()
+    if product_mockup and (brief_row.get("product_type") or "dtf_apparel") == "dtf_apparel":
+        scene = without_backdrop(scene)
     if not product_mockup and _scene_identity(scene) == _scene_identity(current):
         logger.warning(
             "The lettering rewrite repeated the scene of brief %s: %s",

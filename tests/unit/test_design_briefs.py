@@ -2907,6 +2907,18 @@ class TestRewriteLetteredBrief:
         assert "mockup" in system
         assert "different flat-graphic picture" not in system
 
+    def test_a_product_mockup_rewrite_drops_the_backdrop(self) -> None:
+        llm = self._llm(self._answer("two vintage clocks against a dark navy background"))
+        reason = "The illustration came back as a product or mockup."
+
+        rewritten = rewrite_lettered_brief(llm, "briefs-model", self._row(), reason)
+
+        assert rewritten is not None
+        assert rewritten.scene_description == "two vintage clocks"
+        system = llm.with_raw_response.create.call_args.kwargs["messages"][0]["content"].lower()
+        assert "background" in system
+        assert "do not add people" in system
+
     def test_an_unreadable_answer_does_not_rewrite_the_brief(self) -> None:
         choice = MagicMock()
         choice.message.content = "not json"
