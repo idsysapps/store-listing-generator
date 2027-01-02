@@ -105,6 +105,7 @@ from store_listing.orchestration.pricing import (
     estimated_prices,
     fallback_positioning,
     policy_from_env,
+    print_spec_for,
 )
 from store_listing.orchestration.promotion import ORIGIN_TREND
 from store_listing.orchestration.scene_cleanup import without_backdrop
@@ -683,6 +684,9 @@ def _stale_reason(
     events: Sequence[str],
 ) -> str | None:
     """Why a brief is too close to something the store has seen, or None."""
+    for text in (brief.concept, brief.scene_description, brief.visual_style):
+        if licensed_brand(text):
+            return f"the brief '{brief.concept}' depicts a licensed name or character"
     twin = find_near_duplicate(brief.concept, known)
     if twin is not None:
         return f"the concept '{brief.concept}' repeats '{twin}', which is already in the store"
@@ -1241,6 +1245,29 @@ def _same_blank(first: dict[str, Any], second: dict[str, Any]) -> bool:
     )
 
 
+def _fitting_garments(
+    brief: DesignBrief, materials: Sequence[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The offered garments of the kind the brief names, cheapest blank first."""
+    wanted = print_spec_for("dtf_apparel", {}, list(brief.specific_products or [])[:1])
+    fitting: list[dict[str, Any]] = []
+    for material in materials:
+        colour = material.get("color")
+        types = material.get("product_type") or []
+        if isinstance(types, str):
+            types = [types]
+        if not material.get("external_id") or not isinstance(colour, str) or not colour.strip():
+            continue
+        if types and "dtf_apparel" not in types:
+            continue
+        if print_spec_for("dtf_apparel", material) == wanted:
+            fitting.append(material)
+    if not fitting:
+        return []
+    cheapest = min(fitting, key=lambda m: float(m.get("unit_cost") or 0))
+    return [m for m in fitting if _same_blank(cheapest, m)]
+
+
 def spread_garment_colours(
     briefs: Sequence[DesignBrief], materials: Sequence[dict[str, Any]] | None
 ) -> list[DesignBrief]:
@@ -1249,6 +1276,9 @@ def spread_garment_colours(
     The model put nearly every design on the same shirt. A brief keeps its
     colour while that colour is among the least used, and otherwise moves to
     another offered colour of the same garment at the same cost.
+
+    A brief the model gave no garment gets one afterwards. Without a garment
+    its inks had to suit any shirt and came out dull.
     """
     used: defaultdict[str, int] = defaultdict(int)
     spread: list[DesignBrief] = []
@@ -1270,6 +1300,15 @@ def spread_garment_colours(
             rest = [m for m in chosen[1:] if m.get("external_id") != garment.get("external_id")]
             brief = replace(brief, recommended_materials=[garment, *rest])
         spread.append(brief)
+    for index, brief in enumerate(spread):
+        if brief.garment_color or brief.personal_use or brief.product_type != "dtf_apparel":
+            continue
+        fitting = _fitting_garments(brief, materials or ())
+        if not fitting:
+            continue
+        garment = min(fitting, key=lambda m: used[m["color"].strip().lower()])
+        used[garment["color"].strip().lower()] += 1
+        spread[index] = replace(brief, recommended_materials=[dict(garment)])
     return spread
 
 
@@ -1481,6 +1520,11 @@ def generate_design_briefs(
     inherit_parent_seasons(db_client, today)
 
     candidates = db_client.list_briefable_seeds(limit=MAX_SEEDS_PER_BRIEF)
+    # A seed stored before its name was on the list would still be offered.
+    for candidate in candidates or ():
+        if licensed_brand(candidate.query):
+            logger.info("Leaving out seed %r: it names a licensed name", candidate.query)
+    candidates = [c for c in candidates or () if not licensed_brand(c.query)]
     if not candidates:
         logger.warning("Design brief generation skipped: no briefable seeds")
         return {

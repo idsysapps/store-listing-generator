@@ -72,6 +72,20 @@ LICENSED_IP_PATTERN: Final[re.Pattern[str]] = re.compile(
 )
 
 
+# Characters that are also recognised by their trademark look. The writer
+# left the name out and still drew the red-nosed reindeer.
+_REINDEER = r"(?:reindeer|reno)"
+_RED_NOSE = r"(?:red|glowing|glow|shiny|bright|lit|illuminated|luminous)"
+LICENSED_CHARACTER_PATTERN: Final[re.Pattern[str]] = re.compile(
+    rf"\b(?:rudolph|rudolf|rodolfo)\b(?:\W+\w+){{0,6}}?\W+{_REINDEER}\b"
+    rf"|\b{_REINDEER}\b(?:\W+\w+){{0,3}}?\W+(?:rudolph|rudolf|rodolfo)\b"
+    rf"|\b{_RED_NOSE}[\s-]*nosed?\W+reindeer\b"
+    rf"|\breindeer\b(?:\W+\w+){{0,6}}?\W+{_RED_NOSE}(?:[\s-]+up)?[\s-]+nose\b"
+    r"|\breindeer\b(?:\W+\w+){0,6}?\W+nose\s+(?:that\s+)?(?:glows|shines|lights)\b",
+    re.IGNORECASE,
+)
+
+
 def licensed_brand(text: str | None) -> str | None:
     """The licensed name in the text, or None when the text carries none.
 
@@ -81,6 +95,8 @@ def licensed_brand(text: str | None) -> str | None:
     if not text:
         return None
     match = LICENSED_IP_PATTERN.search(text)
+    if match is None:
+        match = LICENSED_CHARACTER_PATTERN.search(text.replace("_", " "))
     if match is None:
         return None
     return match.group(0).strip()
