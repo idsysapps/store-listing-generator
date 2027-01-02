@@ -32,6 +32,8 @@ from store_listing.orchestration.content_scope import (
 )
 from store_listing.orchestration.copy_modes import NO_TEXT
 from store_listing.orchestration.design_briefs import DesignBrief
+from store_listing.orchestration.design_palette import palette_for, uses_bright_palette
+from store_listing.orchestration.scene_cleanup import scene_shows_people
 from store_listing.orchestration.scene_text import strip_lettering
 from store_listing.orchestration.text_validation import StrictTextResult
 
@@ -179,6 +181,8 @@ def model_text_copy_from_brief(brief: DesignBrief) -> ModelTextCopy:
     background = DTF_BACKGROUND if brief.product_type == "dtf_apparel" else DEFAULT_BACKGROUND
     descriptor = (brief.tagline_text or "").strip() or None
     palette = palette_phrase(preset_for(brief.style_preset))
+    if uses_bright_palette(brief):
+        palette = "bright palette: " + ", ".join(palette_for(brief).names)
     style = _voice_style(brief) + _look_style(brief)
     if palette:
         style = f"{style}, {palette}"
@@ -210,6 +214,7 @@ def build_model_text_prompt(copy: ModelTextCopy) -> str:
         if copy.sticker
         else " No white sticker border; the garment is the background; no offset shadow."
     )
+    people = f" {PERSON_CONSTRAINT}" if copy.sticker or scene_shows_people(subject) else ""
     return (
         f"{medium} {subject}, with the words "
         f'"{headline}" {style}, {integration}. '
@@ -218,8 +223,8 @@ def build_model_text_prompt(copy: ModelTextCopy) -> str:
         f"{border} "
         f"{copy.ink.capitalize()}, {copy.background}, generous margin, the "
         "words are printed plain with no quotation marks and no extra "
-        "punctuation, no other text. "
-        f"{PERSON_CONSTRAINT}"
+        "punctuation, no other text."
+        f"{people}"
     )
 
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from store_listing.orchestration.art_direction import (
     negative_for,
@@ -35,6 +35,15 @@ from store_listing.orchestration.copy_modes import (
     scene_fills_print_area,
 )
 from store_listing.orchestration.design_briefs import DesignBrief
+from store_listing.orchestration.design_palette import (
+    BRIGHT_NEGATIVE,
+    bright_look,
+    colour_phrase,
+    palette_for,
+    readable_ink,
+    uses_bright_palette,
+    without_spot_colours,
+)
 from store_listing.orchestration.design_silhouettes import silhouette_for
 from store_listing.orchestration.design_templates import (
     FULL_BLEED_COMPOSITIONS,
@@ -269,7 +278,14 @@ def font_colour(brief: DesignBrief) -> str:
     background is removed before printing. On the white background of the
     print-through product types it would be invisible, so it is corrected here.
     Briefs written before the backgrounds changed can still carry one.
+
+    A sellable DTF design letters in colour. Black, white, a colour name and
+    an ink that disappears into the garment become the lead ink of its
+    palette (issue #422).
     """
+    if uses_bright_palette(brief):
+        palette = palette_for(brief)
+        return readable_ink(brief.font_color, palette) or palette.inks[0]
     colour = brief.font_color or DEFAULT_FONT_COLOR
     if is_dark_garment(brief.garment_color) and _is_dark_colour(colour):
         logger.warning(
@@ -307,6 +323,14 @@ def _is_dtf_scene(brief: DesignBrief) -> bool:
 def artwork_retry_hint(brief: DesignBrief) -> str:
     """What the next draw is told after the artwork came back as a product."""
     return DTF_SCENE_RETRY_HINT if _is_dtf_scene(brief) else ARTWORK_RETRY_HINT
+
+
+def _bright_look(brief: DesignBrief) -> str | None:
+    """The linework of a sellable DTF design drawn in its bright palette."""
+    if not uses_bright_palette(brief):
+        return None
+    silhouette = silhouette_for(getattr(brief, "silhouette", None))
+    return bright_look(brief.style_preset, silhouette=silhouette is not None)
 
 
 def build_flux_prompt(brief: DesignBrief) -> str:
@@ -356,6 +380,9 @@ def build_flux_prompt(brief: DesignBrief) -> str:
         and not brief.personal_use
     ):
         scene = isolated_motif_scene(scene)
+    bright = _bright_look(brief)
+    if bright is not None:
+        scene = without_spot_colours(scene)
 
     if template_id == "full_bleed" and brief.headline_text:
         logger.warning(
@@ -384,7 +411,7 @@ def build_flux_prompt(brief: DesignBrief) -> str:
     parts.append(f"{DTF_SCENE_OPENING if dtf_scene else DESIGN_ONLY}: {scene}.")
     if silhouette is not None and silhouette.id == "pun_frame":
         parts.append(
-            "The picture is the ordinary object the words name. "
+            "The picture is the object the words name. "
             "Draw that object. Do not draw a body or a garment."
         )
     if silhouette is not None and silhouette.id == "icon_wreath":
@@ -416,20 +443,24 @@ def build_flux_prompt(brief: DesignBrief) -> str:
     # its own style.
     preset = _picture_preset(brief)
     look_parts = [text for text in (prompt_for(preset), palette_phrase(preset)) if text]
-    if preset is None and brief.visual_style and not brief.personal_use:
+    if bright is not None:
+        look_parts = [bright, colour_phrase(brief)]
+    elif preset is None and brief.visual_style and not brief.personal_use:
         # The free style is only for briefs written before the presets. A
         # preset decides the look; letting the free text through made every
         # design the same flat clip-art (issue #227).
         look_parts.append(without_backdrop(brief.visual_style) if dtf_scene else brief.visual_style)
     look = ", ".join(look_parts)
-    if silhouette is not None and not brief.personal_use:
+    if silhouette is not None and bright is not None:
+        context = "flat vector graphic, no photo"
+    elif silhouette is not None and not brief.personal_use:
         context = "flat vector graphic, spot colours, no photo"
     else:
         context = product_context
     if dtf_scene:
         parts.append(f"{look}, {DTF_SCENE_CONTEXT}." if look else f"{DTF_SCENE_CONTEXT}.")
         if is_dark_garment(brief.garment_color):
-            parts.append("Draw the design in light cream/white highlights and lines.")
+            parts.append("Draw the design in bright, light colours with luminous fills.")
     else:
         parts.append(f"{look}, {context}, {NO_MOCKUP}." if look else f"{context}, {NO_MOCKUP}.")
     if brief.product_type == "dtf_apparel" and silhouette is None and not dtf_scene:
@@ -547,7 +578,11 @@ def build_negative_prompt(brief: DesignBrief) -> str:
     """
     allow_surface = brief.text_plan is not None and brief.text_plan.needs_carrier
     preset = _picture_preset(brief)
+    if _bright_look(brief) is not None:
+        preset = replace(preset, negative=BRIGHT_NEGATIVE, palette=()) if preset else None
     negative = negative_for(preset, allow_surface=allow_surface)
+    if preset is None and _bright_look(brief) is not None:
+        negative += f", {BRIGHT_NEGATIVE}"
     if brief.product_type == "dtf_apparel":
         negative += (
             ", no background, no backdrop, no printed background, no solid "

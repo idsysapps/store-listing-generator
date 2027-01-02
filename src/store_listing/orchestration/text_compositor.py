@@ -192,6 +192,10 @@ class LayoutSpec:
     # Silhouette lines. When these are set they replace the headline and the
     # tagline: each line has its own family, colour, case and box.
     roles: tuple[DrawnRole, ...] | None = None
+    # The other inks of the design's palette. Without them the tagline shares
+    # the headline colour and the accent comes from the old house pair.
+    tagline_color: str | None = None
+    accent_color: str | None = None
 
     def __post_init__(self) -> None:
         self.layout_type = resolve_template(self.layout_type, self.headline_text, self.tagline_text)
@@ -225,14 +229,28 @@ class LayoutSpec:
             if self.treatment_override is not None
             else treatment_for_voice(self.voice)
         )
+        if self.accent_color and treatment.accent_color is None:
+            treatment = replace(treatment, accent_color=self.accent_color)
         if treatment.accent_word is None or not self.garment_color:
             return treatment
-        accent = accent_for(self.font_color)
+        accent = treatment.accent_color or accent_for(self.font_color)
         if contrast_ratio(accent, garment_hex(self.garment_color)) < MIN_TEXT_CONTRAST:
             # The accent word is a second ink. If it disappears into the
             # garment, draw the whole line in the main ink instead.
             return replace(treatment, accent_word=None)
         return treatment
+
+    @property
+    def tagline_ink(self) -> str:
+        """The colour the tagline is drawn in."""
+        return self.tagline_color or self.font_color
+
+    @property
+    def tagline_treatment(self) -> TextTreatment:
+        """The tagline's treatment. A coloured tagline is the accent itself."""
+        if self.tagline_color:
+            return replace(self.treatment, accent_word=None)
+        return self.treatment
 
 
 @dataclass(frozen=True)
@@ -1023,6 +1041,9 @@ def _bar_colour(layout: LayoutSpec, template: DesignTemplate) -> str | None:
     """
     if not template.bar:
         return None
+    if layout.accent_color:
+        # Palette inks are chosen to read on the garment.
+        return None
     plan = layout.text_plan
     if plan is not None and not plan.needs_carrier:
         return None
@@ -1296,20 +1317,20 @@ def composite_text(
             _draw_arc_text(
                 draw,
                 layout.tagline_text,
-                color=layout.font_color,
+                color=layout.tagline_ink,
                 box=box,
                 family=layout.tagline_family,
-                treatment=treatment,
+                treatment=layout.tagline_treatment,
                 force_outline=transparent,
             )
         else:
             _draw_text(
                 draw,
                 layout.tagline_text,
-                color=layout.font_color,
+                color=layout.tagline_ink,
                 box=box,
                 family=layout.tagline_family,
-                treatment=treatment,
+                treatment=layout.tagline_treatment,
                 bar=bar,
                 align=template.align,
                 force_outline=transparent,
@@ -2268,7 +2289,7 @@ def _draw_text_only(
         _draw_text(
             draw,
             layout.tagline_text,
-            color=layout.font_color,
+            color=layout.tagline_ink,
             box=(
                 margin_x,
                 int(height * TEXT_ONLY_TAGLINE_TOP),
@@ -2276,6 +2297,6 @@ def _draw_text_only(
                 int(height * TEXT_ONLY_TAGLINE_HEIGHT),
             ),
             family=layout.tagline_family,
-            treatment=treatment,
+            treatment=layout.tagline_treatment,
             force_outline=force_outline,
         )

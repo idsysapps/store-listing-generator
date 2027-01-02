@@ -125,7 +125,9 @@ def layout_rules(enabled: Sequence[str] | None = None) -> str:
             "For 'dtf_apparel' the design is rendered on a magenta background that is "
             "removed before printing. The garment colour is the background of the "
             "design: do not fill the print area with a background, a rectangle or a "
-            "solid plate. White text is fine because the magenta is removed."
+            "solid plate. Pick a bright, vivid ink that suits the idea and stands out "
+            "on the garment, and vary it across the batch. Avoid black, white, grey, "
+            "pink and magenta."
         )
     if any(t in types for t in ("sublimation", "sticker_vinyl")):
         background_rules.append(
@@ -149,8 +151,8 @@ def layout_rules(enabled: Sequence[str] | None = None) -> str:
         "scene.\n"
         "- kicker_text: (optional, copy_mode 'type_hero' only) a short line above the "
         "hero word, 1-6 words\n"
-        "- font_color: hex color for the text (e.g. '#000000' for black, '#FF8C42' for "
-        f"orange). {' '.join(background_rules)}\n"
+        "- font_color: hex color for the text (e.g. '#FF8C42' for orange, '#1C7ED6' "
+        f"for blue). {' '.join(background_rules)}\n"
     )
 
 
@@ -202,8 +204,8 @@ SELLABILITY_RULES: Final[str] = (
     "Drop it when the design stands alone.\n"
     "- The exception is a brief_slot marked observance_drawing. Its script line "
     "is a short greeting of that slot's event, and that greeting is the copy.\n"
-    "- A good tagline adds a new layer. BAD: 'Through A Kitchen' (describes the "
-    "scene). GOOD: 'Kitchen Commute' (a second joke).\n"
+    "- A good tagline adds a new layer: a second joke in the buyer's own words. "
+    "A tagline that describes the scene or its setting is left out.\n"
     "- A tagline is a line, not a list of words, and it never names a brand, a "
     "franchise or a trademark.\n"
     "- Specificity beats a broad pun: write for a niche, an inside joke, a "
@@ -249,6 +251,8 @@ CONTENT_SCOPE_RULES: Final[str] = (
     "that observance. A design that promotes an occult or esoteric practice "
     "is not, and the costume does not carry one in.\n"
     "- Do not soften an excluded idea into a brief. Leave it out.\n"
+    "- Draw a person only when the idea needs one. Most scenes are carried by "
+    "the animal, the craft, the food or the thing itself.\n"
     "- When a person appears, they are a man, a woman, a boy, or a girl in "
     "modest everyday clothes. A couple is a husband and wife. A family is "
     "parents and their children.\n"
@@ -287,7 +291,7 @@ DTF_RULES: Final[str] = (
     "- Do not design a printed backdrop, a rectangular background or a "
     "full-bleed scene. The scene is the subject, not a background.\n"
     "- Keep the ink to the subject, the words and any carrier the design "
-    "needs (a sign, a label, a headstone).\n"
+    "needs (a sign, a label, a banner).\n"
     "- Large solid fields make the shirt feel stiff and plastic; use negative "
     "space and let the garment colour be part of the design.\n"
 )
@@ -301,10 +305,23 @@ def dtf_rules(enabled: Sequence[str] | None = None) -> str:
 
 CONCEPT_FRESHNESS_RULES: Final[str] = (
     "CONCEPT FRESHNESS - the store already has designs:\n"
-    "- The concepts in 'concepts_to_avoid' are already in the store. Do not write "
-    "them again. Write a different scene for the same seed, even when the seed is "
-    "the same one.\n"
-    "- A repeat is a duplicate product, not a second chance at the same idea.\n"
+    "- Each brief_slot names its 'seed'. That brief is about that seed, and "
+    "source_seed_ids holds its 'seed_id'. When a slot has no seed, or its seed "
+    "names a franchise or has no clear topic, pick another seed from "
+    "signals_by_source.\n"
+    "- Pick a concrete subject only this seed could give you. Anyone who knows "
+    "that hobby, trade or place should recognise it at once.\n"
+    "- Show that subject in action, doing one specific, surprising thing. Name "
+    "the subject and the action plainly. Prefer an animal, a creature or a "
+    "thing brought to life over a person. A subject sitting still, or a lineup "
+    "of look-alike items, is clip art.\n"
+    "- The lines are a joke or a proud claim that this buyer would say. Do not "
+    "just repeat the words of the seed.\n"
+    "- Every brief in the batch has a different subject, even when two slots "
+    "share a seed.\n"
+    "- The subjects in 'overused_subjects' are already in the store many times. "
+    "Use one only when your seed is about it, and then find a new angle.\n"
+    "- A repeat, even in other words, is a duplicate product and is rejected.\n"
 )
 
 
@@ -316,10 +333,9 @@ def concept_freshness_rules() -> str:
 # The store sells three voices and every brief picks one. The operator curates
 # afterwards, so a batch carries a spread of them rather than one house style.
 #
-# The examples are deliberately evergreen. A seasonal example anchors every
-# brief in the batch, which is what happened when the rules taught the
-# design-vs-product rule with a holiday example (issue #200), so nothing in
-# here names a calendar event.
+# The voices are described and never illustrated. The model printed the
+# example lines word for word (issue #423), and a seasonal example anchors
+# every brief in the batch (issue #200).
 VOICE_RULES: Final[str] = (
     "VOICE - every brief picks one of the three voices the store sells:\n"
     "- voice: 'deadpan' (dry and understated - the joke is in what is not said), "
@@ -333,14 +349,11 @@ VOICE_RULES: Final[str] = (
     "the joke and the tagline never repeats the headline.\n"
     "- Words only - no emoji, no symbols, no punctuation-only text. At most 6 "
     "words.\n"
-    "\n"
-    "EXAMPLES - what a line looks like in each voice:\n"
-    "deadpan - GOOD: 'Sleep Is For Other People' | BAD: 'Sweet Treats To Brighten Your Day'\n"
-    "deadpan - GOOD: 'I Brought Snacks' | BAD: 'Cozy Nights And Warm Memories'\n"
-    "loud - GOOD: 'Crush The Day' | BAD: 'Make Every Moment Count'\n"
-    "loud - GOOD: 'Loud And Proud' | BAD: 'Embrace Your Unique Journey'\n"
-    "cozy - GOOD: 'Made With Soup And Patience' | BAD: 'Live Your Best Life Today'\n"
-    "cozy - GOOD: 'Home Is Where The Kettle Is' | BAD: 'Success Is Coming Soon'\n"
+    "- What each voice sounds like: deadpan understates something the buyer "
+    "knows is a big deal; loud brags or cheers about one concrete detail of the "
+    "buyer's world; cozy names one small, specific comfort.\n"
+    "- What to avoid in every voice: a greeting-card wish, a vague motivational "
+    "poster line, or a string of pleasant nouns.\n"
 )
 
 
@@ -362,6 +375,12 @@ ART_DIRECTION_RULES: Final[str] = (
     "style_preset and let it decide.\n"
     "- The look has to suit the concept: a quiet design is not a comic book "
     "cover and a loud one is not a quiet vintage print.\n"
+    "- The mood is cheerful and welcoming: lively poses, happy energy and "
+    "naturally colourful subjects. Even a deadpan joke gets a bright, friendly "
+    "picture. Leave muted, faded, distressed, gloomy and graveyard imagery out "
+    "of the scene unless the seed itself is about it.\n"
+    "- A devotion is the exception: keep a saint, a sacrament or a prayer "
+    "reverent and dignified, in rich colour.\n"
 )
 
 
@@ -374,25 +393,21 @@ DESIGN_ONLY_RULES: Final[str] = (
     "DESIGN vs PRODUCT - the design is the artwork, never the product it is printed on:\n"
     "- concept: the design idea, NOT the product and NOT a description of the picture. "
     "The concept is the idea the buyer wears: a joke, an identity, an occasion, an "
-    "attitude or a visual pun. Bad: 'Weekend Tote with Coffee Beans' (a product). Bad: "
-    "'Tiny Office with Giant Coffee Mug' (a scene). Good: 'Powered by Coffee' (an office "
-    "identity); the scene shows it. The bag itself belongs in specific_products.\n"
+    "attitude or a visual pun. A concept that names the product, lists what is in the "
+    "picture, or names the layout is wrong. The scene shows the idea. The product "
+    "itself belongs in specific_products.\n"
     "- scene_description: a concise visual description of ONLY the illustration to draw "
     "(no text, no slogans, no words - just the visual scene). Under 35 words. It is what "
     "the image generator sees, so it has to be the print artwork itself, not a photo of a "
-    "product. Bad: 'a tote bag full of coffee beans'. Good: 'scattered roasted coffee "
-    "beans in a flat graphic'. Never mention a bag, tote, pouch, shirt, "
+    "product. Never mention a bag, tote, pouch, shirt, "
     "hoodie, tumbler, phone case, pillow, blanket, sticker sheet, mockup or blank. "
-    "A mug may be an object in the illustration. Do not describe a photo of a mug, "
-    "or the design printed on a mug. If the design is for a bag, describe the "
+    "Do not describe the design printed on a mug. If the design is for a bag, describe the "
     "graphic printed on it, not the bag. A mockup cannot be printed.\n"
     "- The scene carries ONE idea, not a list of objects and not a single object "
     "sitting still on a plain field: something unexpected, something transformed or "
-    "something happening. A raccoon where the gargoyle belongs, a teapot as a "
-    "lighthouse, a dragon made of paper cranes. 'A castle with trees and leaves' is a "
-    "list of objects, and 'a running figure with a medal' is one object - both read as "
-    "clip art. A collection is the exception: a still row or set of related subjects "
-    "is the print.\n"
+    "something happening. Invent that moment from the subject you were given. A "
+    "list of nouns joined by 'and', or a generic figure posing with a prop, reads "
+    "as clip art.\n"
     "- Do not draw a shirt, a hoodie, or other cloth in the scene unless that cloth "
     "is the subject of the idea.\n"
     "- Never put words in the scene: no quoted text, no speech bubble, no sign, banner or "

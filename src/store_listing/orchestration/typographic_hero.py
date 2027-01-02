@@ -39,6 +39,8 @@ from store_listing.orchestration.copy_modes import (
     scene_fills_print_area,
 )
 from store_listing.orchestration.design_briefs import DesignBrief
+from store_listing.orchestration.design_palette import palette_for, uses_bright_palette
+from store_listing.orchestration.scene_cleanup import scene_shows_people
 from store_listing.orchestration.scene_text import strip_lettering
 from store_listing.orchestration.text_validation import StrictTextResult
 
@@ -228,7 +230,8 @@ def build_typographic_hero_prompt(copy: HeroCopy) -> str:
         "the words are printed plain with no quotation marks and no extra "
         "punctuation, no other text."
     )
-    parts.append(PERSON_CONSTRAINT)
+    if copy.sticker or scene_shows_people(subject):
+        parts.append(PERSON_CONSTRAINT)
     return " ".join(parts)
 
 
@@ -248,7 +251,10 @@ def hero_copy_from_brief(brief: DesignBrief) -> HeroCopy:
     descriptor = (brief.tagline_text or "").strip() or None
     subject = strip_lettering((brief.scene_description or "").strip())
     background = DTF_BACKGROUND if brief.product_type == "dtf_apparel" else DEFAULT_BACKGROUND
-    palette = palette_names(preset_for(brief.style_preset)) or DEFAULT_PALETTE
+    if uses_bright_palette(brief):
+        palette = palette_for(brief).names
+    else:
+        palette = palette_names(preset_for(brief.style_preset)) or DEFAULT_PALETTE
 
     return HeroCopy(
         hero=hero,

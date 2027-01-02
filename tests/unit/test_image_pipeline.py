@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from io import BytesIO
 from typing import Any, cast
-from unittest.mock import MagicMock, call
+from unittest.mock import ANY, MagicMock, call
 
 import pytest
 from PIL import Image, ImageDraw
@@ -240,7 +240,7 @@ class TestGenerateImagesForBriefs:
         assert call_kwargs["brief_id"] == 42
         assert "raw" in call_kwargs["image_key_raw"]
 
-    def test_a_wordless_type_stack_is_drawn_as_the_concept(self) -> None:
+    def test_a_wordless_type_stack_is_drawn_as_its_scene(self) -> None:
         image = Image.new("RGB", (64, 64), (255, 0, 255))
         ImageDraw.Draw(image).rectangle((28, 28, 36, 36), fill=(20, 20, 80))
         raw = BytesIO()
@@ -249,14 +249,14 @@ class TestGenerateImagesForBriefs:
             briefs=[
                 _brief(
                     product_type="dtf_apparel",
-                    concept=(
-                        "A tortoise crossing a finish line that is still being painted by a worker."
-                    ),
+                    concept="Early to the finish",
                     silhouette="vintage_stack",
                     layout_type="text_only",
                     headline_text=None,
                     tagline_text=None,
-                    scene_description=None,
+                    scene_description=(
+                        "A tortoise crossing a finish line that is still being painted by a worker."
+                    ),
                     copy_mode="caption",
                     style_preset="vintage_screenprint",
                 )
@@ -2288,8 +2288,8 @@ class TestTypographicHeroPath:
         )
 
         assert composed.call_args_list == [
-            call(b"hero", "GROOVY GHOST VIBES", transparent=False),
-            call(b"keyed", "GROOVY GHOST VIBES", transparent=True),
+            call(b"hero", "GROOVY GHOST VIBES", transparent=False, ink=ANY, outline=ANY),
+            call(b"keyed", "GROOVY GHOST VIBES", transparent=True, ink=ANY, outline=ANY),
         ]
         bodies = [upload.kwargs["Body"] for upload in s3.put_object.call_args_list]
         assert b"composed-raw" in bodies

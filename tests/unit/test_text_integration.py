@@ -355,7 +355,7 @@ class TestThePlanFit:
     def test_a_valid_plan_has_no_issues(self) -> None:
         plans = {
             1: PlannedText(plan=TextPlan(method="painted", carrier="none")),
-            2: PlannedText(plan=TextPlan(method="carved", carrier="headstone", surface="stone")),
+            2: PlannedText(plan=TextPlan(method="carved", carrier="sign", surface="stone")),
             3: PlannedText(
                 plan=TextPlan(
                     method="embroidery",

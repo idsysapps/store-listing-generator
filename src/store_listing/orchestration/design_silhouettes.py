@@ -22,6 +22,7 @@ from typing import Any, Final
 
 from store_listing.orchestration.art_direction import family_for, preset_for
 from store_listing.orchestration.copy_modes import CAPTION, NO_TEXT
+from store_listing.orchestration.design_palette import palette_for, uses_bright_palette
 from store_listing.orchestration.text_compositor import DrawnRole
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,7 @@ __all__ = [
     "reserve_observance_drawing",
     "silhouette_for",
     "silhouette_rules",
+    "slot_shape",
 ]
 
 
@@ -83,9 +85,6 @@ class DesignSilhouette:
     composition: str = ""
     # Space the picture must leave empty so the type has shirt to sit on.
     keep_out: str = ""
-    # Applied to type-only ink after the letters are drawn. Picture looks
-    # take the texture of their preset instead.
-    textures: tuple[str, ...] = ()
     # How the model should shape the copy for this slot.
     copy_shape: str = ""
     # Role fields in the order a person reads the shirt. Empty uses role order.
@@ -93,7 +92,7 @@ class DesignSilhouette:
 
 
 _ISOLATED = "isolated shapes, no letters, no backdrop"
-_FLAT_ICON = f"one flat icon in two or three spot colours, {_ISOLATED}"
+_FLAT_ICON = f"one flat icon in full colour, {_ISOLATED}"
 
 # Sellable batches are type-led lockups. A batch may keep two pictorial
 # shirts. Scene looks stay defined for a later personal use and are not
@@ -119,7 +118,6 @@ SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
         copy_mode=CAPTION,
         layout_type="text_only",
         style_preset="vintage_screenprint",
-        textures=("grain", "crackle"),
         copy_shape=(
             "three original lines and no picture: kicker_text is 2-4 short tracked "
             "words, headline_text is one script word, tagline_text is 1-3 block words"
@@ -162,7 +160,7 @@ SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
         layout_type="emblem",
         style_preset="seventies_retro",
         composition=(
-            "one flat icon in two or three spot colours under one thin rainbow "
+            "one flat icon in full colour under one thin rainbow "
             "arch and below a clear horizontal centre band, the arch is a stroke "
             f"and not a filled plate, {_ISOLATED}"
         ),
@@ -224,8 +222,7 @@ SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
         layout_type="full_bleed",
         style_preset="vintage_screenprint",
         composition=(
-            "one or two flat shapes in two or three spot colours, most of the "
-            f"print left bare, {_ISOLATED}"
+            f"one or two flat shapes in full colour, most of the print left bare, {_ISOLATED}"
         ),
         keep_out="leave the ground around the shapes unprinted",
         copy_shape="no words at all: headline_text, tagline_text and kicker_text are null",
@@ -244,7 +241,8 @@ SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
             "required and never null. Read the left word, the arched word, then the "
             "right word: those three words are one clause a person would say. The "
             "arched word is the pivot of the clause, not a label for the picture. "
-            "GOOD: 'Cats' / 'sleep' / 'here'. BAD: 'Fur' / 'Pet' / 'Lovers'."
+            "Usually kicker_text is who or what, headline_text is the verb and "
+            "tagline_text finishes the thought. Three loose nouns are wrong"
         ),
         reading=("kicker", "headline", "tagline"),
         roles=(
@@ -287,11 +285,12 @@ SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
         copy_mode=CAPTION,
         layout_type="emblem",
         style_preset="vintage_screenprint",
-        composition=(f"a horizontal row of flat icons in two or three spot colours, {_ISOLATED}"),
+        composition=(f"a horizontal row of flat icons in full colour, {_ISOLATED}"),
         keep_out="leave the space below the row unprinted",
         copy_shape=(
             "tagline_text is one script line of 1-3 words and the other lines are null. "
-            "The scene is a still horizontal row of related subjects"
+            "The scene is a horizontal row of three to five different things from "
+            "the seed's world"
         ),
         roles=(
             RoleSpec(
@@ -317,12 +316,11 @@ SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
         copy_shape=(
             "headline_text is one word for a wide arch, subtitle_text is a short "
             "script line under the arch, kicker_text and tagline_text are one short "
-            "word each beside the still-life, footer_text is a short script line "
-            "under the still-life. The arched word and both flank words are required "
+            "word each beside the picture, footer_text is a short script line "
+            "under the picture. The arched word and both flank words are required "
             "and never null. Read the arch, the script under the arch, the left word, "
-            "the right word, then the footer: those words are one sentence. "
-            "GOOD: 'Sunday' / 'supper' / 'at' / 'home' / 'is the best meal'. "
-            "BAD: 'Market' / 'Cooks' / 'Family' / 'Fresh' / 'Daily'"
+            "the right word, then the footer: those words are one sentence with a "
+            "verb, written whole first and then split across the fields"
         ),
         roles=(
             RoleSpec(
@@ -366,16 +364,15 @@ SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
         copy_mode=CAPTION,
         layout_type="emblem",
         style_preset="distressed_band_tee",
-        composition=(f"two flat icons side by side in two or three spot colours, {_ISOLATED}"),
+        composition=(f"two flat icons side by side in full colour, {_ISOLATED}"),
         keep_out="leave the space above the icons and the space below the icons unprinted",
         copy_shape=(
             "headline_text is an arched setup of 2-4 words and tagline_text is a "
             "block punchline of 1-3 words. Both are required and never null. Read "
             "the arch, then the picture, then the punchline: that is one sentence, "
-            "and the picture is the noun the sentence is about. The picture is an "
-            "ordinary object, never a body. A cheeky double entendre is welcome. "
-            "GOOD: 'Quit hogging' / a bowl of mixed nuts / 'the nuts'. BAD: a list "
-            "of theme words, or a drawing of a body"
+            "and the picture is the noun the sentence is about. The picture is a "
+            "thing from the seed's world, never a body. A cheeky double entendre is "
+            "welcome. A list of theme words is wrong"
         ),
         roles=(
             RoleSpec(
@@ -408,15 +405,15 @@ SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
         layout_type="emblem",
         style_preset="vintage_screenprint",
         composition=(
-            "a ring of small flat icons in two or three spot colours, the centre "
+            "a ring of small flat icons in full colour, the centre "
             f"of the ring left empty, {_ISOLATED}"
         ),
         keep_out="leave the centre of the ring unprinted",
         copy_shape=(
             "tagline_text is one script sentence of 3-8 words in the open centre "
-            "and the other lines are null. The scene is a ring of the ordinary "
-            "objects that sentence names, with the centre left empty. "
-            "GOOD: 'the little things I love'"
+            "and the other lines are null. The sentence is specific to the seed. "
+            "The scene is a ring of the particular things from the seed's world "
+            "that sentence is about, with the centre left empty"
         ),
         roles=(
             RoleSpec(
@@ -472,7 +469,6 @@ SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
         copy_mode=CAPTION,
         layout_type="text_only",
         style_preset="distressed_band_tee",
-        textures=("grain", "crackle"),
         copy_shape=(
             "three original lines and no picture, the kind of shirt that says "
             "something is loading: headline_text is two or three tracked words, "
@@ -525,12 +521,12 @@ SILHOUETTES: Final[dict[str, DesignSilhouette]] = {
         copy_mode=CAPTION,
         layout_type="text_only",
         style_preset="distressed_band_tee",
-        textures=("grain", "crackle"),
         copy_shape=(
             "an original dictionary entry and no picture: headline_text is one "
             "invented word in title case, subtitle_text is a short pronunciation "
-            "and part of speech such as '(fuhn-kul) - noun' and stays under six "
-            "words, tagline_text is the definition in one sentence of 8 to 16 words"
+            "of that same word, its syllables split by hyphens inside parentheses, "
+            "then ' - ' and the part of speech, and stays under six words, "
+            "tagline_text is the definition in one sentence of 8 to 16 words"
         ),
         roles=(
             RoleSpec(
@@ -621,8 +617,8 @@ def plan_silhouette_slots(count: int, batch_id: str = "") -> list[str | None]:
 
 OBSERVANCE_DRAWING_RULES: Final[str] = (
     "OBSERVANCE DRAWING - only a brief_slot marked observance_drawing:\n"
-    "- That brief is tied to one upcoming event in the input. The scene is a "
-    "still horizontal row of that event's subjects. Nothing has to be happening.\n"
+    "- That brief is about the 'event' named in its slot. The scene is a "
+    "lively horizontal row of that event's own subjects, each in a playful pose.\n"
     "- Do not draw letters in the scene. Do not draw a shirt, a hoodie, or other "
     "cloth unless that cloth is the subject of the idea.\n"
     "- tagline_text is a short greeting of that event, one to three words. "
@@ -636,7 +632,7 @@ def reserve_observance_drawing(
     silhouettes: Sequence[str | None],
     devices: Sequence[str],
 ) -> tuple[list[str | None], list[str], int]:
-    """One slot becomes a still row for an upcoming observance.
+    """One slot becomes a row for an upcoming observance.
 
     The row is an icon_row drawn as a collection. A pictorial slot is reused
     when the batch has one, so the batch stays type-led. Returns the slot index.
@@ -659,11 +655,17 @@ def reserve_observance_drawing(
 def silhouette_rules() -> str:
     """The silhouette rules, for the prompts that write a brief."""
     lines = [
-        "COMMERCIAL SILHOUETTE - the layout of some briefs in the batch:",
+        "COMMERCIAL SILHOUETTE - the layout of every brief in the batch:",
         (
-            "- A brief_slot names a silhouette or null. Null keeps the ordinary "
-            "templates. A named silhouette is the layout: write original lines in "
-            "that shape and do not reuse the wording of a reference shirt."
+            "- Write one brief for each entry of brief_slots. Copy that slot's "
+            "'brief' number and its 'silhouette' into the answer. Fill exactly the "
+            "fields listed in that slot's 'shape' and leave the other text fields "
+            "null. Lines written for another shape are lost. Set copy_mode to "
+            "'caption'."
+        ),
+        (
+            "- The silhouette is the layout: write original lines in that shape "
+            "and do not reuse the wording of a reference shirt."
         ),
         (
             "- Put the lines in kicker_text, headline_text and tagline_text even "
@@ -674,24 +676,92 @@ def silhouette_rules() -> str:
             "- The lines of one silhouette are one complete thought, read in the order "
             "they sit on the shirt. A list of related words is not a thought. "
             "A market_label reads as the arch, the script under the arch, the left "
-            "word, the right word, then the footer, and that is one sentence: "
-            "'Sunday supper at home is the best meal', not 'Market Cooks Family "
-            "Fresh Daily'. A collegiate_arch is read as the left word, the arched "
-            "word, then the right word, and that is one clause: 'Cats sleep here', "
-            "not 'Fur Pet Lovers'. The arched word is the pivot of the clause, not "
+            "word, the right word, then the footer, and that is one sentence. "
+            "A collegiate_arch is read as the left word, the arched "
+            "word, then the right word, and that is one clause with a verb. "
+            "The arched word is the pivot of the clause, not "
             "a label for the picture. Both flanks of a collegiate_arch or "
             "market_label are one phrase inside that thought and both are required."
         ),
         (
-            "- The concept, the scene, and visual_style follow that silhouette. "
+            "- The lines, the scene, and visual_style follow that silhouette. The "
+            "concept and the scene talk only about the subject. Never mention the "
+            "layout, the arch, the words or these instructions in them. "
             "A text-only silhouette has no picture: scene_description is null and "
-            "visual_style names the lettering only. A pictorial silhouette's scene "
-            "is the one mark that silhouette draws."
+            "visual_style names the lettering only. Every other silhouette needs a "
+            "scene_description: the one mark that silhouette draws."
         ),
     ]
-    for silhouette in SILHOUETTES.values():
-        lines.append(f"- {silhouette.id}: {silhouette.copy_shape}.")
+    # Only the shapes a batch rotates. Listing the rest invited briefs for
+    # layouts no slot had (issue #423).
+    for silhouette_id in (*TYPE_LED_SILHOUETTES, *PICTORIAL_SILHOUETTES):
+        lines.append(f"- {silhouette_id}: {SILHOUETTES[silhouette_id].copy_shape}.")
     return "\n".join(lines) + "\n" + OBSERVANCE_DRAWING_RULES
+
+
+# What each field of a slot holds, in reading order. The model copied the
+# placement words of the longer descriptions into the lines themselves.
+_SLOT_FIELDS: Final[dict[str, dict[str, str]]] = {
+    "vintage_stack": {
+        "kicker_text": "2-4 words, start of one witty phrase",
+        "headline_text": "1 word, middle of that phrase",
+        "tagline_text": "1-3 words, end of that phrase",
+        "scene_description": "null",
+    },
+    "collegiate_arch": {
+        "kicker_text": "1 word, required, subject of a three-word sentence",
+        "headline_text": "1 word, required, the verb",
+        "tagline_text": "1 word, required, ends the sentence",
+        "scene_description": "a concrete thing or animal typical of the seed, caught doing something",
+    },
+    "dictionary": {
+        "headline_text": "1 invented word in title case",
+        "subtitle_text": "how that word sounds, in parentheses, then ' - noun' or ' - verb'",
+        "tagline_text": "a funny definition of 8 to 16 words",
+        "scene_description": "null",
+    },
+    "band_crest": {
+        "headline_text": "1-2 bold words",
+        "kicker_text": "2-3 words that add to the joke",
+        "tagline_text": "1-3 words, a closing aside",
+        "scene_description": "a concrete thing or animal typical of the seed, caught doing something",
+    },
+    "retro_badge": {
+        "kicker_text": "2-4 words, start of one witty phrase",
+        "headline_text": "1 word, middle of that phrase",
+        "tagline_text": "1-3 words, end of that phrase",
+        "scene_description": "a concrete thing or animal typical of the seed, caught doing something",
+    },
+    "icon_row": {
+        "tagline_text": "a complete phrase of 1-3 words",
+        "scene_description": "four different concrete things typical of the seed",
+    },
+    "market_label": {
+        "headline_text": "1 word, required, starts one witty sentence",
+        "subtitle_text": "1-3 words that continue the sentence",
+        "kicker_text": "exactly 1 word, required, continues it",
+        "tagline_text": "exactly 1 word, required, continues it",
+        "footer_text": "2-4 words that finish the sentence",
+        "scene_description": "a concrete thing or animal typical of the seed, caught doing something",
+    },
+    "pun_frame": {
+        "headline_text": "2-4 words, required, the setup",
+        "tagline_text": "1-3 words, required, the punchline",
+        "scene_description": "the concrete thing typical of the seed that the pun is about",
+    },
+    "icon_wreath": {
+        "tagline_text": "one sentence of 3-8 words, required, the only line",
+        "scene_description": "five different concrete things typical of the seed",
+    },
+}
+
+
+def slot_shape(silhouette_id: str | None) -> dict[str, str] | str:
+    """What each field of one slot holds. Fields left out stay null."""
+    if silhouette_id in _SLOT_FIELDS:
+        return dict(_SLOT_FIELDS[silhouette_id])
+    spec = silhouette_for(silhouette_id)
+    return spec.copy_shape if spec is not None else "an ordinary caption design"
 
 
 def missing_required_lines(brief: Any) -> tuple[str, ...]:
@@ -794,18 +864,10 @@ def apply_silhouette(brief: Any, silhouette_id: str) -> Any:
     ):
         # A visual concept or a bare 1-2 word label with a scene should not be
         # stripped to text_only with no artwork (briefs #584, #574).
+        # Only the brief's own scene is drawn. A bare concept is an idea, and
+        # the image model fills it with generic people and things (issue #423).
         has_lines = any((headline, tagline, kicker, subtitle, footer))
-        written = getattr(brief, "scene_description", None)
-        idea = getattr(brief, "concept", None)
-        fallback_scene = (
-            idea.strip()
-            if not has_lines and isinstance(idea, str) and idea.strip()
-            else (
-                written.strip()
-                if isinstance(written, str) and written.strip()
-                else (idea.strip() if isinstance(idea, str) and idea.strip() else None)
-            )
-        )
+        fallback_scene = _written_scene(brief)
         if fallback_scene:
             locked = replace(
                 brief,
@@ -882,6 +944,108 @@ def _can_be_text_only(
     return not (isinstance(written, str) and written.strip() and len(blocks[0].split()) <= 2)
 
 
+def _written_scene(brief: Any) -> str | None:
+    written = getattr(brief, "scene_description", None)
+    return written.strip() if isinstance(written, str) and written.strip() else None
+
+
+def _has_lines(brief: Any, spec: DesignSilhouette | None = None) -> bool:
+    fields = (
+        [role.field for role in spec.roles if not role.graphic]
+        if spec is not None
+        else ["kicker", "headline", "tagline", "subtitle", "footer"]
+    )
+    return any(_line(brief, field) for field in fields)
+
+
+# How a concept names the layout its brief was written for.
+_NAMED_IN_CONCEPT: Final[tuple[tuple[str, re.Pattern[str]], ...]] = tuple(
+    (silhouette_id, re.compile(pattern, re.IGNORECASE))
+    for silhouette_id, pattern in (
+        ("band_crest", r"\bband[\s_-]+crest\b"),
+        ("collegiate_arch", r"\bcolleg(?:e|iate)[\s_-]+(?:style[\s_-]+)?arch"),
+        ("vintage_stack", r"\bvintage[\s_-]+(?:type[\s_-]+)?stack\b"),
+        ("dictionary", r"\bdictionary[\s_-]+(?:entry|definition|page)\b|^dictionary\b"),
+        ("icon_row", r"\bicon[\s_-]+row\b"),
+        ("icon_wreath", r"\bicon[\s_-]+wreath\b"),
+        ("market_label", r"\bmarket[\s_-]+label\b"),
+        ("retro_badge", r"\bretro[\s_-]+badge\b"),
+        ("pun_frame", r"\bpun(?:ch)?[\s_-]+frame\b"),
+    )
+)
+
+
+def _intended_silhouette(brief: Any) -> str | None:
+    """The layout the brief says it was written for, or None."""
+    named = getattr(brief, "silhouette", None)
+    if isinstance(named, str):
+        key = re.sub(r"[\s-]+", "_", named.strip().lower())
+        if key in SILHOUETTES:
+            return key
+    concept = getattr(brief, "concept", None)
+    if isinstance(concept, str):
+        for silhouette_id, pattern in _NAMED_IN_CONCEPT:
+            if pattern.search(concept):
+                return silhouette_id
+    return None
+
+
+def _slot_of(brief: Any, index: int, count: int) -> int:
+    slot_index = getattr(brief, "prompt_slot", None)
+    if isinstance(slot_index, int) and 0 <= slot_index < count:
+        return slot_index
+    return index if index < count else 0
+
+
+def _settle_slots(
+    briefs: Sequence[Any],
+    slots: Sequence[str | None],
+    observance_index: int | None,
+) -> list[int]:
+    """The slot each brief is locked to.
+
+    A brief keeps its own slot unless it was written for another layout. Then
+    it moves to a free slot of that layout (issue #423). Briefs that fit claim
+    their slots first, so a moved brief never takes one from them.
+    """
+    chosen = [_slot_of(brief, index, len(slots)) for index, brief in enumerate(briefs)]
+    intended = [_intended_silhouette(brief) for brief in briefs]
+    moving = [
+        index
+        for index, wanted in enumerate(intended)
+        if wanted is not None and wanted != slots[chosen[index]]
+    ]
+    taken = {chosen[index] for index in range(len(briefs)) if index not in moving}
+    for index in moving:
+        target = next(
+            (
+                slot_index
+                for slot_index, slot in enumerate(slots)
+                if slot == intended[index]
+                and slot_index not in taken
+                and slot_index != observance_index
+            ),
+            None,
+        )
+        if target is not None:
+            chosen[index] = target
+        taken.add(chosen[index])
+    return chosen
+
+
+def _type_slot_for(brief: Any, slots: Sequence[str | None], taken: set[int]) -> int | None:
+    """A free text-only slot that can carry the lines of a brief with no scene."""
+    for slot_index, slot in enumerate(slots):
+        if slot is None or slot_index in taken:
+            continue
+        if SILHOUETTES[slot].layout_type != "text_only":
+            continue
+        locked = apply_silhouette(brief, slot)
+        if _has_lines(locked, SILHOUETTES[slot]):
+            return slot_index
+    return None
+
+
 def assign_batch_silhouettes(
     briefs: Sequence[Any],
     batch_id: str = "",
@@ -910,13 +1074,31 @@ def assign_batch_silhouettes(
             slots, plan_device_slots(count, batch_id)
         )
     assigned: list[Any] = []
+    chosen = _settle_slots(briefs, slots, observance_index) if slots else []
+    taken = set(chosen)
     for index, brief in enumerate(briefs):
-        slot_index = getattr(brief, "prompt_slot", None)
-        if not isinstance(slot_index, int) or not 0 <= slot_index < len(slots):
-            slot_index = index if slots and index < len(slots) else 0
+        slot_index = chosen[index] if slots else 0
         slot = slots[slot_index] if slots else None
+        if slot and _written_scene(brief) is None:
+            spec = SILHOUETTES[slot]
+            if spec.layout_type != "text_only" and _has_lines(brief):
+                # A picture slot with nothing to draw would send the bare
+                # concept to the image model. Its lines move to a type slot.
+                target = _type_slot_for(brief, slots, taken)
+                if target is not None:
+                    slot_index, slot = target, slots[target]
+                    taken.add(target)
         if slot:
             locked = apply_silhouette(brief, slot)
+            spec = SILHOUETTES[slot]
+            empty = not _has_lines(locked, spec) and _written_scene(locked) is None
+            if empty or (spec.layout_type != "text_only" and _written_scene(brief) is None):
+                logger.warning(
+                    "Dropping brief %r: silhouette %s has nothing to draw or set",
+                    getattr(brief, "concept", None),
+                    slot,
+                )
+                continue
             if observance_index is not None and slot_index == observance_index:
                 locked = replace(locked, idea_device="collection")
             missing = missing_required_lines(locked)
@@ -940,6 +1122,33 @@ def assign_batch_silhouettes(
     return assigned
 
 
+# The order in which the lines of a silhouette take the inks of a palette.
+_INK_ORDER: tuple[str, ...] = ("headline", "tagline", "kicker", "subtitle", "footer")
+
+
+def _bright_inks(spec: DesignSilhouette, brief: Any) -> dict[str, str]:
+    """One ink per line: the headline leads and neighbours differ."""
+    palette = palette_for(brief)
+    fields = [role.field for role in spec.roles if not role.graphic]
+    ordered = sorted(fields, key=lambda f: _INK_ORDER.index(f) if f in _INK_ORDER else 9)
+    inks = {field: palette.inks[index % len(palette.inks)] for index, field in enumerate(ordered)}
+    if "flank_left" in {role.region for role in spec.roles}:
+        # The two flanks are one phrase, so they share an ink.
+        flanks = [role.field for role in spec.roles if role.region.startswith("flank_")]
+        for field in flanks:
+            inks[field] = palette.inks[1]
+        for index, field in enumerate(f for f in ordered[1:] if f not in flanks):
+            inks[field] = palette.inks[(2, 0)[index % 2]]
+    if spec.id == "status_bar":
+        # One ink for the words and the frame, another for the stripes.
+        return dict.fromkeys(fields, palette.inks[1])
+    if spec.id == "dictionary":
+        # A whole sentence of small type reads best in the neutral.
+        inks["subtitle"] = palette.inks[1]
+        inks["tagline"] = palette.neutral
+    return inks
+
+
 def drawn_roles(brief: Any) -> tuple[DrawnRole, ...]:
     """The lines to draw for a silhouette brief, in order."""
     spec = silhouette_for(getattr(brief, "silhouette", None))
@@ -947,6 +1156,10 @@ def drawn_roles(brief: Any) -> tuple[DrawnRole, ...]:
         return ()
     preset = preset_for(spec.style_preset)
     palette = preset.palette if preset is not None else ("#111111",)
+    bright: dict[str, str] = {}
+    if uses_bright_palette(brief):
+        bright = _bright_inks(spec, brief)
+        palette = palette_for(brief).inks
     drawn: list[DrawnRole] = []
     for role in spec.roles:
         if role.graphic:
@@ -969,7 +1182,7 @@ def drawn_roles(brief: Any) -> tuple[DrawnRole, ...]:
             DrawnRole(
                 text=text,
                 family=role.family,
-                color=palette[role.color_slot % len(palette)],
+                color=bright.get(role.field) or palette[role.color_slot % len(palette)],
                 uppercase=role.uppercase,
                 region=role.region,
                 arc=role.arc,

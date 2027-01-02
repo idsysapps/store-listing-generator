@@ -11,7 +11,6 @@ from unittest.mock import MagicMock
 import numpy as np
 from PIL import Image
 
-from store_listing.orchestration.art_direction import preset_for
 from store_listing.orchestration.design_briefs import DesignBrief, build_brief_prompt
 from store_listing.orchestration.design_silhouettes import (
     PICTORIAL_SILHOUETTES,
@@ -113,31 +112,28 @@ class TestSilhouetteSlots:
         assert "line_scene" not in seen
         assert "flat_icon" not in seen
 
-    def test_the_prompt_names_every_silhouette_and_slots_the_batch(self) -> None:
+    def test_the_prompt_names_every_rotated_silhouette_and_slots_the_batch(self) -> None:
         messages = build_brief_prompt([_candidate()], [], date(2026, 10, 22))
         system = messages[0]["content"]
         payload = json.loads(messages[1]["content"])
         slots = [slot["silhouette"] for slot in payload["brief_slots"]]
         chosen = [slot for slot in slots if slot]
 
-        for silhouette_id in SILHOUETTE_IDS:
+        rotated = {*TYPE_LED_SILHOUETTES, *PICTORIAL_SILHOUETTES}
+        for silhouette_id in rotated:
             assert silhouette_id in system
+        for silhouette_id in set(SILHOUETTE_IDS) - rotated:
+            assert silhouette_id not in system
         assert "one phrase" in system
         assert "one complete thought" in system
         assert "list of related words" in system
-        assert "Sunday supper at home is the best meal" in system
-        assert "Market Cooks Family Fresh Daily" in system
-        assert "Cats sleep here" in system
-        assert "Fur Pet Lovers" in system
         assert "double entendre" in system.lower()
-        assert "quit hogging" in system.lower()
-        assert "the little things i love" in system.lower()
         assert len(slots) == payload["max_briefs"]
         assert None not in slots
         assert sum(slot in TYPE_LED_SILHOUETTES for slot in chosen) >= 6
         assert all("observance_drawing" not in slot for slot in payload["brief_slots"])
 
-    def test_an_upcoming_event_reserves_one_still_row(self) -> None:
+    def test_an_upcoming_event_reserves_one_row(self) -> None:
         messages = build_brief_prompt(
             [_candidate()],
             [{"name": "Christmas", "days_until": 10, "theme": "Christmas"}],
@@ -152,7 +148,7 @@ class TestSilhouetteSlots:
         assert marked[0]["silhouette"] == "icon_row"
         assert marked[0]["idea_device"] == "collection"
         assert "observance_drawing" in system
-        assert "still horizontal row" in system
+        assert "horizontal row of that event's own subjects" in system
         assert "short greeting" in system
         assert "unless that cloth is the subject" in system
         assert sum(slot in TYPE_LED_SILHOUETTES for slot in chosen) >= 6
@@ -188,11 +184,12 @@ class TestSilhouetteSlots:
         assert assigned[0].scene_description is not None
         assert "trees" in assigned[0].scene_description
 
-    def test_a_wordless_type_stack_is_drawn_as_the_concept(self) -> None:
-        concept = "A tortoise crossing a finish line that is still being painted by a worker."
+    def test_a_wordless_type_stack_is_drawn_as_its_scene(self) -> None:
+        scene = "A tortoise crossing a finish line that is still being painted by a worker."
         brief = apply_silhouette(
             _brief(
-                concept,
+                "Early to the finish",
+                scene_description=scene,
                 headline_text=None,
                 tagline_text=None,
                 stacked_kicker=None,
@@ -205,7 +202,7 @@ class TestSilhouetteSlots:
         assert brief.layout_type == "full_bleed"
         assert brief.copy_mode == "no_text"
         assert brief.headline_text is None
-        assert brief.scene_description == concept
+        assert brief.scene_description == scene
         prompt = build_flux_prompt(brief).lower()
         assert "tortoise crossing a finish line" in prompt
         assert "painted by a worker" in prompt
@@ -238,8 +235,8 @@ class TestSilhouetteSlots:
     def test_a_dropped_brief_keeps_the_slot_it_was_written_for(self) -> None:
         slots = plan_silhouette_slots(8, "2026-11-30")
         briefs = [
-            _brief("First", prompt_slot=0),
-            _brief("Third", prompt_slot=2),
+            _brief("First", prompt_slot=0, scene_description="a heron in flight"),
+            _brief("Third", prompt_slot=2, scene_description="a heron in flight"),
         ]
 
         assigned = assign_batch_silhouettes(briefs, "2026-11-30", planned=8)
@@ -331,7 +328,9 @@ class TestSilhouetteSlots:
         assert "isolated shapes" in brief.scene_description
 
     def test_assignment_fills_the_batch_with_sellable_lockups(self) -> None:
-        briefs = [_brief(f"concept {index}") for index in range(8)]
+        briefs = [
+            _brief(f"concept {index}", scene_description="a heron in flight") for index in range(8)
+        ]
 
         assigned = assign_batch_silhouettes(briefs, "run-4")
         chosen = [brief.silhouette for brief in assigned]
@@ -381,7 +380,7 @@ class TestPicturePrompts:
         assert brief.tagline_text == "the nuts"
         assert brief.kicker_text is None
         assert "unprinted" in (brief.scene_description or "")
-        assert "ordinary object" in prompt
+        assert "the object the words name" in prompt
         assert "do not draw a body" in prompt
         assert "a shirt" not in prompt
 
@@ -415,7 +414,7 @@ class TestPicturePrompts:
             prompt = build_flux_prompt(brief).lower()
 
             assert "flat icon" in prompt
-            assert "spot colours" in prompt
+            assert "full colour" in prompt
             assert "character" not in prompt
             assert " place" not in prompt
             preset = brief.style_preset
@@ -501,8 +500,11 @@ class TestStatusAndDictionaryShirts:
             transparent=True,
         )
         pixels = _png(image_bytes)
-        red = _colour_mask(pixels, "#8C1C13")
-        cream = _colour_mask(pixels, "#E8E1D5")
+        roles = drawn_roles(brief)
+        bar = next(role for role in roles if role.graphic)
+        assert bar.graphic_color is not None and bar.graphic_color != bar.color
+        red = _colour_mask(pixels, bar.graphic_color)
+        cream = _colour_mask(pixels, bar.color)
         assert int(red.sum()) > 80
         assert int(cream.sum()) > 80
         red_rows, red_cols = np.where(red)
@@ -542,8 +544,10 @@ class TestStatusAndDictionaryShirts:
             transparent=True,
         )
         pixels = _png(image_bytes)
-        cream = _colour_mask(pixels, "#E8E1D5")
-        clusters = _row_clusters(cream.any(axis=1))
+        ink = np.zeros(pixels.shape[:2], dtype=bool)
+        for colour in {role.color for role in roles}:
+            ink |= _colour_mask(pixels, colour)
+        clusters = _row_clusters(ink.any(axis=1))
 
         assert len(clusters) >= 3
         word_height = clusters[0][1] - clusters[0][0]
@@ -557,11 +561,11 @@ class TestTheTypeStack:
     def test_a_vintage_stack_is_three_colours_with_a_thin_rule_and_no_plate(self) -> None:
         spec = silhouette_for("vintage_stack")
         assert spec is not None
-        preset = preset_for(spec.style_preset)
-        assert preset is not None
-        colours = [preset.palette[role.color_slot] for role in spec.roles]
         brief = apply_silhouette(_brief("Sunday club"), "vintage_stack")
         from store_listing.orchestration.design_silhouettes import drawn_roles
+
+        colours = [role.color for role in drawn_roles(brief)]
+        assert len(set(colours)) == 3
 
         image_bytes = composite_text(
             blank_canvas("dtf_apparel", transparent=True),
@@ -607,9 +611,10 @@ class TestTheTypeStack:
         assert box.mean() < 0.65
         assert (ys.max() - ys.min()) / pixels.shape[0] < 0.62
 
-        spans = [_colour_span(pixels, colour) for colour in colours]
-        assert spans[2] > spans[0]
-        assert spans[2] > spans[1]
+        # The three lines sit one under the other without touching.
+        bands = [np.where(_colour_mask(pixels, colour, 0).any(axis=1))[0] for colour in colours]
+        assert bands[0].max() < bands[1].min()
+        assert bands[1].max() < bands[2].min()
 
     def test_an_upward_arc_keeps_full_glyph_height(self) -> None:
         """Arched Anton letters must not be flat-cut at the bottom (issue #398)."""
@@ -863,20 +868,8 @@ def _assert_outside(rows: np.ndarray, image_bytes: bytes, region: str) -> None:
     assert median < top or median > bottom
 
 
-def _colour_span(pixels: np.ndarray, colour: str) -> int:
-    opaque = pixels[:, :, 3] > 16
-    ys = [
-        y
-        for y in range(pixels.shape[0])
-        if any(_near(pixel, colour) for pixel in pixels[y, opaque[y], :3])
-    ]
-    if not ys:
-        return 0
-    return ys[-1] - ys[0] + 1
-
-
 class TestTypeOnlyUpload:
-    def test_a_vintage_stack_uploads_words_that_match_and_distresses_only_the_ink(self) -> None:
+    def test_a_vintage_stack_uploads_words_that_match_in_clean_ink(self) -> None:
         from store_listing.orchestration.design_silhouettes import drawn_roles
 
         row = {
@@ -943,7 +936,7 @@ class TestTypeOnlyUpload:
         clear = uploaded[:, :, 3] == 0
         assert np.all(uploaded[clear][:, :3] == 0)
         ink = uploaded[:, :, 3] > 16
-        assert not np.array_equal(uploaded[ink][:, :3], plain[ink][:, :3])
+        assert np.array_equal(uploaded[ink][:, :3], plain[ink][:, :3])
 
 
 class TestVintageStackTextOnlyGuards:

@@ -47,6 +47,11 @@ from store_listing.orchestration.copy_modes import (
     scene_fills_print_area,
 )
 from store_listing.orchestration.design_briefs import DesignBrief
+from store_listing.orchestration.design_palette import (
+    bright_look,
+    palette_for,
+    uses_bright_palette,
+)
 from store_listing.orchestration.design_quality import (
     MAX_MAGENTA_FRACTION,
     MAX_NEAR_WHITE_BORDER,
@@ -353,6 +358,8 @@ def _planned_ink(layout: LayoutSpec) -> str:
     """The ink the plan asks for, for the contrast check."""
     plan = layout.text_plan
     if plan is None:
+        if layout.accent_color and layout.roles:
+            return layout.roles[0].color
         return layout.font_color
     if plan.ink == "light":
         return "#F7F3E8"
@@ -418,6 +425,11 @@ def _textured(
     if preset and preset.despeckle:
         source = despeckle_image(source)
     texture = preset.texture if preset else None
+    if uses_bright_palette(brief) and bright_look(
+        brief.style_preset, silhouette=silhouette_for(brief.silhouette) is not None
+    ):
+        # Grain and crackle greyed out the bright palette (issue #422).
+        return source
     if not texture:
         return source
 
@@ -578,8 +590,13 @@ def _upload_text_only(
     _log_dtf_coverage(brief_id, transparent_bytes)
 
     if text_validator is not None:
+        validation_bytes = raw_bytes
+        if layout.accent_color and transparent_bytes is not None:
+            validation_bytes = _flatten_for_ocr(
+                transparent_bytes, garment_hex(layout.garment_color)
+            )
         verdict = text_validator.validate(
-            raw_bytes,
+            validation_bytes,
             headline=layout.headline_text,
             tagline=layout.tagline_text,
         )
@@ -588,8 +605,6 @@ def _upload_text_only(
                 f"text validation failed: expected {verdict.expected}, "
                 f"observed {verdict.observed!r}"
             )
-
-    raw_bytes, transparent_bytes = _distress_type_ink(brief_row, raw_bytes, transparent_bytes)
 
     keys = storage.upload_design(
         raw_bytes=raw_bytes,
@@ -606,33 +621,12 @@ def _upload_text_only(
     return True, None
 
 
-def _distress_type_ink(
-    brief_row: dict[str, Any],
-    raw_bytes: bytes,
-    transparent_bytes: bytes | None,
-) -> tuple[bytes, bytes | None]:
-    """Grain and crackle on the letters of a type-only silhouette.
-
-    The texture is masked to the ink. A transparent pixel stays transparent,
-    and the keyed background is not distressed.
-    """
-    spec = silhouette_for(brief_row.get("silhouette"))
-    if spec is None or not spec.textures:
-        return raw_bytes, transparent_bytes
-    for texture in spec.textures:
-        if transparent_bytes is not None:
-            raw_bytes = apply_texture(raw_bytes, texture, alpha_mask_bytes=transparent_bytes)
-            transparent_bytes = apply_texture(transparent_bytes, texture)
-        else:
-            raw_bytes = apply_texture(raw_bytes, texture)
-    return raw_bytes, transparent_bytes
-
-
 def _hero_with_descriptor(
     image_bytes: bytes,
     descriptor: str | None,
     *,
     transparent: bool = False,
+    ink: str | None = None,
 ) -> bytes:
     """The hero artwork with its descriptor, unless it has none or is off.
 
@@ -642,6 +636,13 @@ def _hero_with_descriptor(
     """
     if not descriptor or not descriptor.strip() or not descriptor_enabled():
         return image_bytes
+    if ink is not None:
+        outline = (
+            "black" if contrast_ratio(ink, "#000000") > contrast_ratio(ink, "#FFFFFF") else "white"
+        )
+        return compose_hero_descriptor(
+            image_bytes, descriptor, transparent=transparent, ink=ink, outline=outline
+        )
     return compose_hero_descriptor(image_bytes, descriptor, transparent=transparent)
 
 
@@ -734,16 +735,19 @@ def _keyed_hero_artwork(
     *,
     comfyui_client: ComfyUIClient,
     garment_color: str | None,
+    ink: str | None = None,
 ) -> tuple[bytes, bytes] | None:
     """The raw hero and the keyed print file, or None when the key fails."""
-    raw_bytes = _hero_with_descriptor(image_bytes, copy.descriptor)
+    raw_bytes = _hero_with_descriptor(image_bytes, copy.descriptor, ink=ink)
     keyed = comfyui_client.remove_background(image_bytes)
     if keyed.image_bytes is None:
         return None
     keyed_bytes = keyed.image_bytes
     if not copy.sticker:
         keyed_bytes = trim_sticker_border(keyed_bytes)
-    transparent_bytes = _hero_with_descriptor(keyed_bytes, copy.descriptor, transparent=True)
+    transparent_bytes = _hero_with_descriptor(
+        keyed_bytes, copy.descriptor, transparent=True, ink=ink
+    )
     if is_dark_garment(garment_color):
         transparent_bytes = remove_dark_ink(transparent_bytes)
     return raw_bytes, transparent_bytes
@@ -791,6 +795,7 @@ def _generate_gated_hero(
             copy,
             comfyui_client=comfyui_client,
             garment_color=brief.garment_color,
+            ink=font_colour(brief) if uses_bright_palette(brief) else None,
         )
         if prepared is None:
             last_error = "background removal failed"
@@ -870,13 +875,13 @@ def _log_dtf_coverage(brief_id: int, image_bytes: bytes | None) -> None:
         )
 
 
-def _flatten_for_ocr(image_bytes: bytes) -> bytes:
-    """Composite a transparent render onto white so the OCR gate can see it."""
+def _flatten_for_ocr(image_bytes: bytes, background_colour: str = "#FFFFFF") -> bytes:
+    """Composite a transparent render onto a solid colour so the OCR gate can see it."""
     try:
         image = Image.open(BytesIO(image_bytes)).convert("RGBA")
     except OSError:
         return image_bytes
-    background = Image.new("RGB", image.size, (255, 255, 255))
+    background = Image.new("RGB", image.size, background_colour)
     background.paste(image, mask=image.split()[-1])
     buffer = BytesIO()
     background.save(buffer, format="PNG")
@@ -1060,9 +1065,17 @@ def _type_stack_or_none(brief: DesignBrief) -> DesignBrief | None:
     return apply_silhouette(brief, "vintage_stack")
 
 
+def _with_palette(layout: LayoutSpec, brief: DesignBrief) -> LayoutSpec:
+    """The layout with the tagline and accent inks of the brief's palette."""
+    if not uses_bright_palette(brief):
+        return layout
+    others = [ink for ink in palette_for(brief).inks if ink.lower() != layout.font_color.lower()]
+    return replace(layout, tagline_color=others[0], accent_color=others[1])
+
+
 def _stack_layout(brief: DesignBrief) -> LayoutSpec:
     preset = preset_for(brief.style_preset)
-    return LayoutSpec(
+    layout = LayoutSpec(
         layout_type="text_only",
         headline_text=brief.headline_text,
         tagline_text=brief.tagline_text,
@@ -1075,6 +1088,7 @@ def _stack_layout(brief: DesignBrief) -> LayoutSpec:
         text_embed_profile=_text_embed_profile(),
         roles=drawn_roles(brief) or None,
     )
+    return _with_palette(layout, brief)
 
 
 def _upload_type_stack(
@@ -1205,6 +1219,7 @@ def _generate_single_brief(
         text_embed_profile=_text_embed_profile(),
         roles=drawn_roles(brief) or None,
     )
+    layout = _with_palette(layout, brief)
     needs_text_check = layout.needs_text
     max_retries = _max_text_retries()
     max_artwork_retries = _max_artwork_retries()
@@ -1212,12 +1227,13 @@ def _generate_single_brief(
 
     # A typography-only design is the text and nothing else: the image model
     # is never asked for an illustration (issue #196). A stack that arrived
-    # with no lines still has a picture in the concept. Draw that picture.
+    # with no lines is drawn only from a scene of its own. The bare concept
+    # is never sent to the image model (issue #423).
     if layout.layout_type == "text_only" and not layout.needs_text:
-        idea = (brief.concept or "").strip()
+        idea = (brief.scene_description or "").strip()
         if idea and not brief_row.get("_wordless_stack_drawn"):
             logger.warning(
-                "Brief %d has a type stack and no lines; drawing the concept",
+                "Brief %d has a type stack and no lines; drawing its scene",
                 brief_id,
             )
             return _generate_single_brief(
@@ -1513,7 +1529,19 @@ def _generate_single_brief(
         # the same lockup without the wear, while keeping the embedded render
         # for the uploaded asset. The font, not the model, still owns spelling.
         validation_bytes = raw_bytes
-        if needs_text_check and layout.text_embed_profile:
+        if needs_text_check and ink_mask and layout.accent_color and text_validator is not None:
+            # Palette inks are chosen against the garment. Orange on the
+            # magenta key is hard to read, so the gate sees the shirt.
+            validation_bytes = _flatten_for_ocr(
+                composite_text(
+                    ink_mask,
+                    replace(layout, text_embed_profile=None),
+                    transparent=True,
+                    ink_mask_bytes=ink_mask,
+                ),
+                garment_hex(brief.garment_color),
+            )
+        elif needs_text_check and layout.text_embed_profile:
             validation_bytes = composite_text(
                 artwork,
                 replace(layout, text_embed_profile=None),

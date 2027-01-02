@@ -313,7 +313,15 @@ class TestGenerateDesignBriefs:
         db = self._mock_db()
         db.list_active_materials.side_effect = [[], [_material()]]
         llm = self._mock_llm(
-            _response([{**_brief(), "recommended_materials": [_recommendation()]}])
+            _response(
+                [
+                    {
+                        **_brief(),
+                        "scene_description": "coffee beans tumbling down a hill",
+                        "recommended_materials": [_recommendation()],
+                    }
+                ]
+            )
         )
 
         result = generate_design_briefs(
