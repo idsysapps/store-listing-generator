@@ -68,11 +68,18 @@ Three gates stand between a render and the print file:
   its own. The image model cannot spell, and the text of the design is drawn
   on the artwork afterwards with a font, so a letter the model drew is a
   letter that is wrong. The scene is stripped of the words it asks the model
-  to spell, so the lettering does not happen in the first place.
+  to spell, so the lettering does not happen in the first place. Clocks are
+  drawn with tick marks in place of numerals. When a scene is rewritten after
+  a lettering failure, a rewrite that still asks for text or numbers is
+  refused and requested once more.
 - **The text gate** reads the composited text back and rejects the image when
   the headline cannot be verified. The words have to be there: a word that is
   misspelled fails even when the characters look close enough. A missing
   tagline is reported but does not reject the image.
+
+The artwork and lettering gates ask the vision model for one fixed word at
+temperature 0, ask once more when the answer cannot be read, and log every
+answer. An endpoint that refuses the fixed choices is asked without them.
 
 The gates can be tuned with `ARTWORK_VALIDATION_ENABLED`,
 `ARTWORK_TEXT_VALIDATION_ENABLED`, `MAX_ARTWORK_REGENERATION_ATTEMPTS`,

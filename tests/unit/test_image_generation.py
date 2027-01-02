@@ -551,7 +551,7 @@ class TestDtfScenePrompt:
         [
             (
                 "Vintage clocks showing 6:00 and 7:00, bold lines against dark navy background",
-                "vintage clocks showing 6:00 and 7:00, bold lines",
+                "vintage clocks, bold lines",
                 "dark navy",
             ),
             (
@@ -1146,3 +1146,17 @@ class TestMerchandiseScope:
         )
 
         assert "husband and wife" not in prompt.lower()
+
+
+class TestClockFaces:
+    def test_a_clock_is_drawn_with_tick_marks(self) -> None:
+        prompt = build_flux_prompt(
+            _art_only("a stylized clock face with Roman numerals, with scattered stars")
+        ).lower()
+
+        assert "roman numerals" not in prompt
+        assert "tick marks" in prompt
+        assert "scattered stars" in prompt
+
+    def test_a_scene_without_a_clock_gets_no_tick_marks(self) -> None:
+        assert "tick marks" not in build_flux_prompt(_art_only("a mountain peak")).lower()

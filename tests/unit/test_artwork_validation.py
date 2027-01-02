@@ -8,8 +8,10 @@ bag, and that bag was uploaded as the print file (issue #195).
 from __future__ import annotations
 
 import io
+import logging
 from unittest.mock import MagicMock
 
+import pytest
 from PIL import Image
 
 from store_listing.orchestration.artwork_validation import (
@@ -355,3 +357,93 @@ class TestArtworkClassificationPrompt:
         from store_listing.orchestration.artwork_validation import ARTWORK_CLASSIFICATION_PROMPT
 
         assert "arranged in the outline or shape of a shirt" in ARTWORK_CLASSIFICATION_PROMPT
+
+
+def _answers(*answers: str) -> MagicMock:
+    client = _client(answers[0])
+    client.chat.completions.create.side_effect = [
+        _client(answer).chat.completions.create.return_value for answer in answers
+    ]
+    return client
+
+
+class TestSteadyVerdicts:
+    def test_the_lettering_verdict_is_one_fixed_choice(self) -> None:
+        client = _client("NOTEXT")
+
+        ArtworkTextValidator(client=client, model="vl").validate(_image_bytes())
+
+        kwargs = client.chat.completions.create.call_args.kwargs
+        assert kwargs["temperature"] == 0
+        assert kwargs["max_tokens"] <= 16
+        assert set(kwargs["extra_body"]["structured_outputs"]["choice"]) == {"TEXT", "NOTEXT"}
+
+    def test_the_artwork_verdict_is_one_fixed_choice(self) -> None:
+        client = _client("ARTWORK")
+
+        ArtworkValidator(client=client, model="vl").validate(_image_bytes())
+
+        kwargs = client.chat.completions.create.call_args.kwargs
+        assert kwargs["temperature"] == 0
+        assert set(kwargs["extra_body"]["structured_outputs"]["choice"]) == {
+            "ARTWORK",
+            "PRODUCT",
+        }
+
+    def test_an_endpoint_without_fixed_choices_is_asked_plainly(self) -> None:
+        client = _client("NOTEXT")
+        refused = RuntimeError("unknown field structured_outputs")
+        refused.status_code = 400  # type: ignore[attr-defined]
+        client.chat.completions.create.side_effect = [
+            refused,
+            client.chat.completions.create.return_value,
+        ]
+
+        result = ArtworkTextValidator(client=client, model="vl").validate(_image_bytes())
+
+        assert result.verdict == NO_LETTERING
+        assert "extra_body" not in client.chat.completions.create.call_args.kwargs
+
+    def test_an_unreadable_lettering_answer_is_asked_again(self) -> None:
+        client = _answers("Screenshot_Slash", "NOTEXT")
+
+        result = ArtworkTextValidator(client=client, model="vl").validate_no_text(_image_bytes())
+
+        assert result.matched is True
+
+    def test_an_unreadable_artwork_answer_is_asked_again(self) -> None:
+        client = _answers("FLAST PRINT GRAPHIC", "PRODUCT")
+
+        assert ArtworkValidator(client=client, model="vl").validate(_image_bytes()).is_product
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            "NOTEXT. The picture does not contain any readable words or digits.",
+            "No, the picture does not include text.",
+            "The image does not contain any readable marks such as words or text.",
+            "There are no readable marks: words, digits, labels, or text in the image.",
+            "The image is an illustration with no discernible text or handwriting.",
+        ],
+    )
+    def test_an_explained_no_is_not_lettering(self, answer: str) -> None:
+        validator = ArtworkTextValidator(client=_client(answer), model="vl")
+
+        assert validator.validate(_image_bytes()).verdict == NO_LETTERING
+
+    @pytest.mark.parametrize("answer", ["Ntext", "a rough texture", "the context is unclear"])
+    def test_text_inside_another_word_is_not_a_verdict(self, answer: str) -> None:
+        assert parse_text_verdict(answer) == UNKNOWN
+
+    def test_a_quoted_label_in_an_explanation_is_lettering(self) -> None:
+        validator = ArtworkTextValidator(
+            client=_client('NOTEXT. There is only a small "OPEN" on the door.'), model="vl"
+        )
+
+        assert validator.validate(_image_bytes()).has_text is True
+
+    def test_a_lettering_verdict_is_logged(self, caplog: pytest.LogCaptureFixture) -> None:
+        with caplog.at_level(logging.INFO):
+            ArtworkTextValidator(client=_client("TEXT"), model="vl").validate(_image_bytes())
+
+        assert "'TEXT'" in caplog.text
