@@ -37,6 +37,7 @@ from store_listing.orchestration.copy_modes import (
 from store_listing.orchestration.design_briefs import DesignBrief
 from store_listing.orchestration.design_silhouettes import silhouette_for
 from store_listing.orchestration.design_templates import (
+    FULL_BLEED_COMPOSITIONS,
     canvas_size,
     composition_for,
     resolve_template,
@@ -46,6 +47,7 @@ from store_listing.orchestration.personal_design import (
     fetch_reference,
     graphic_prompt,
 )
+from store_listing.orchestration.scene_cleanup import scene_shows_people, without_backdrop
 from store_listing.orchestration.scene_text import strip_lettering
 
 logger = logging.getLogger(__name__)
@@ -148,6 +150,30 @@ ARTWORK_RETRY_HINT = (
     "Draw the pictured graphic alone, isolated on magenta. Keep the same "
     "subject, objects, and people. No bag, no tote, no pouch, no garment, "
     "no shirt, no mockup, no product photo."
+)
+
+# The same retry for a DTF scene. Qwen runs at cfg 1 and draws the products a
+# prohibition names, so this hint only says what to draw. The scene's own
+# prompt already carries the person guidance when the scene shows people.
+DTF_SCENE_RETRY_HINT = (
+    "Keep the same subject and draw only that as a standalone illustration, "
+    "with empty magenta space on every side."
+)
+
+# What a DTF scene without a silhouette is drawn as (issue #427). Naming
+# apparel, a transfer or a list of products made Qwen draw those products.
+DTF_SCENE_OPENING = (
+    "A standalone illustration of only this subject, floating on a solid pure magenta field"
+)
+DTF_SCENE_CONTEXT = "bold outlines, flat colors"
+
+# Art-only layouts. A single subject is drawn once: the repeating layouts
+# turned one pair of clocks into a sheet of them.
+DTF_SCENE_COMPOSITIONS = (
+    "The whole subject is visible with a wide margin of empty magenta on every side.",
+    "The whole subject is visible in a balanced arrangement, with empty magenta on every side.",
+    "The whole subject is visible in a loose arrangement, with empty magenta on every side.",
+    "The whole subject is visible in a compact arrangement, with empty magenta on every side.",
 )
 
 # The artwork must not carry words: the text of the design is drawn on it
@@ -269,6 +295,20 @@ def _picture_preset(brief: DesignBrief):
     return preset_for(brief.style_preset)
 
 
+def _is_dtf_scene(brief: DesignBrief) -> bool:
+    """A sellable DTF brief whose scene is the whole picture."""
+    return (
+        brief.product_type == "dtf_apparel"
+        and not brief.personal_use
+        and silhouette_for(getattr(brief, "silhouette", None)) is None
+    )
+
+
+def artwork_retry_hint(brief: DesignBrief) -> str:
+    """What the next draw is told after the artwork came back as a product."""
+    return DTF_SCENE_RETRY_HINT if _is_dtf_scene(brief) else ARTWORK_RETRY_HINT
+
+
 def build_flux_prompt(brief: DesignBrief) -> str:
     """Build the Flux prompt for a brief, folding the template in.
 
@@ -307,6 +347,9 @@ def build_flux_prompt(brief: DesignBrief) -> str:
     scene = _scene_for_prompt(brief)
     if not scene:
         raise PromptBuildError("the brief has no scene_description")
+    dtf_scene = _is_dtf_scene(brief)
+    if dtf_scene:
+        scene = without_backdrop(scene)
     if (
         brief.product_type == "dtf_apparel"
         and scene_fills_print_area(scene)
@@ -338,16 +381,7 @@ def build_flux_prompt(brief: DesignBrief) -> str:
             "No person, no body, no face, no hands, no clothing, no fabric, "
             "no collar, no sleeves, no mockup, no product photo."
         )
-    elif brief.product_type == "dtf_apparel":
-        # Qwen reads "on the garment" as an instruction to draw the shirt.
-        # Keep the pictured subject, including people the scene asked for,
-        # and forbid only the blank the design is printed on.
-        parts.append(
-            "Print artwork of the pictured subject only, isolated on magenta. "
-            "No shirt, no tote, no mockup, no collar, no sleeves, no garment, "
-            "no product photo."
-        )
-    parts.append(f"{DESIGN_ONLY}: {scene}.")
+    parts.append(f"{DTF_SCENE_OPENING if dtf_scene else DESIGN_ONLY}: {scene}.")
     if silhouette is not None and silhouette.id == "pun_frame":
         parts.append(
             "The picture is the ordinary object the words name. "
@@ -362,9 +396,12 @@ def build_flux_prompt(brief: DesignBrief) -> str:
                 f"The subject is {subject}. Draw that subject. "
                 "Do not draw a shirt, a hoodie, or any garment."
             )
-    if silhouette is None:
+    if silhouette is None and (
+        not dtf_scene or scene_shows_people(f"{scene}. {brief.regeneration_feedback or ''}")
+    ):
         # A flat graphic is told not to draw a person. A scene may include one,
-        # and then the person has to be specific.
+        # and then the person has to be specific. Qwen reads the condition as
+        # a request, so a DTF scene of objects does not get it.
         parts.append(PERSON_CONSTRAINT)
     plates = getattr(brief, "label_plates", ())
     if plates:
@@ -383,14 +420,19 @@ def build_flux_prompt(brief: DesignBrief) -> str:
         # The free style is only for briefs written before the presets. A
         # preset decides the look; letting the free text through made every
         # design the same flat clip-art (issue #227).
-        look_parts.append(brief.visual_style)
+        look_parts.append(without_backdrop(brief.visual_style) if dtf_scene else brief.visual_style)
     look = ", ".join(look_parts)
     if silhouette is not None and not brief.personal_use:
         context = "flat vector graphic, spot colours, no photo"
     else:
         context = product_context
-    parts.append(f"{look}, {context}, {NO_MOCKUP}." if look else f"{context}, {NO_MOCKUP}.")
-    if brief.product_type == "dtf_apparel" and silhouette is None:
+    if dtf_scene:
+        parts.append(f"{look}, {DTF_SCENE_CONTEXT}." if look else f"{DTF_SCENE_CONTEXT}.")
+        if is_dark_garment(brief.garment_color):
+            parts.append("Draw the design in light cream/white highlights and lines.")
+    else:
+        parts.append(f"{look}, {context}, {NO_MOCKUP}." if look else f"{context}, {NO_MOCKUP}.")
+    if brief.product_type == "dtf_apparel" and silhouette is None and not dtf_scene:
         # The magenta backdrop is a key, not printed. The design itself must
         # not paint a backdrop behind the subject (issue #288).
         parts.append(
@@ -412,7 +454,7 @@ def build_flux_prompt(brief: DesignBrief) -> str:
     else:
         parts.append("Print artwork without any lettering: no text, no words, no watermark.")
 
-    parts.append(CLEAN_PRINT)
+    parts.append(f"{CLEAN_PRINT}." if dtf_scene else CLEAN_PRINT)
 
     # The composition of the template, including the space the text needs. It
     # replaced the fixed "compact centered composition" that made every design
@@ -422,7 +464,9 @@ def build_flux_prompt(brief: DesignBrief) -> str:
         composition = silhouette.composition
     else:
         composition = composition_for(template_id, brief.concept)
-    if brief.product_type == "dtf_apparel" and silhouette is None:
+    if dtf_scene and composition in FULL_BLEED_COMPOSITIONS:
+        composition = DTF_SCENE_COMPOSITIONS[FULL_BLEED_COMPOSITIONS.index(composition)]
+    elif brief.product_type == "dtf_apparel" and silhouette is None:
         # The template's "edge to edge" is a printed background on a DTF
         # shirt. Keep the subject and the text zone, not the plate (issue
         # #288).

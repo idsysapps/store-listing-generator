@@ -94,7 +94,7 @@ class TestBuildFluxPrompt:
 
         assert "a skeleton doing yoga on a beach towel" in prompt
         assert "Retro vintage" in prompt
-        assert "DTF" in prompt
+        assert "bold outlines, flat colors" in prompt
 
     def test_full_bleed_explicitly_excludes_lettering(self) -> None:
         brief = _make_brief(layout_type="full_bleed", headline_text=None, tagline_text=None)
@@ -137,7 +137,7 @@ class TestBuildFluxPrompt:
     def test_a_dtf_prompt_keeps_the_garment_as_the_background(self) -> None:
         prompt = build_flux_prompt(_make_brief()).lower()
 
-        assert "no printed background" in prompt
+        assert "standalone illustration" in prompt.lower()
         assert "garment colour is the background" not in prompt
         assert "isolated on the garment" not in prompt
         assert "magenta" in prompt
@@ -165,9 +165,9 @@ class TestBuildFluxPrompt:
         assert "full-bleed" not in prompt.lower()
         assert "edge to edge" not in prompt.lower()
         assert "garment colour around it" not in prompt
-        assert "isolated on magenta" in prompt.lower()
+        assert "empty magenta on every side" in prompt.lower()
 
-    def test_a_no_silhouette_dtf_prompt_keeps_the_scene_and_forbids_the_blank(self) -> None:
+    def test_a_no_silhouette_dtf_prompt_keeps_the_scene_as_an_illustration(self) -> None:
         scene = (
             "a family with pour-over coffee gear, a woman, a man, and a boy "
             "standing beside glass carafes"
@@ -183,7 +183,7 @@ class TestBuildFluxPrompt:
         ).lower()
 
         assert scene in prompt
-        assert "print artwork" in prompt
+        assert "standalone illustration" in prompt
         assert "magenta" in prompt
         for forbidden in (
             "isolated on the garment",
@@ -191,8 +191,6 @@ class TestBuildFluxPrompt:
             "garment colour around it",
         ):
             assert forbidden not in prompt
-        for blank in ("no shirt", "no tote", "no mockup", "no collar", "no sleeves"):
-            assert blank in prompt
         assert "no person" not in prompt
         assert "no face" not in prompt
         assert "no hands" not in prompt
@@ -228,7 +226,7 @@ class TestBuildFluxPrompt:
     def test_a_dtf_prompt_says_the_magenta_is_only_the_backdrop(self) -> None:
         prompt = build_flux_prompt(_make_brief())
 
-        assert "magenta is only the empty key backdrop" in prompt
+        assert "floating on a solid pure magenta field" in prompt
 
     def test_a_dtf_negative_forbids_magenta_when_the_palette_has_none(self) -> None:
         brief = _make_brief(style_preset="hand_inked_woodcut")
@@ -260,8 +258,6 @@ class TestBuildFluxPrompt:
 
         assert "light cream/white highlights" in prompt
         assert "black areas are the shirt" not in prompt
-        assert "do not paint a black" in prompt.lower()
-        assert "only background is the magenta key" in prompt.lower()
         assert "the print is for a jet black garment" not in prompt.lower()
         assert "draw a shirt" not in prompt.lower()
 
@@ -365,7 +361,7 @@ class TestBuildFluxPrompt:
         assert prompt.index("white background") > prompt.index("print artwork only")
 
     def test_the_prompt_forbids_a_product_mockup(self) -> None:
-        brief = _make_brief(product_type="dtf_apparel", layout_type="full_bleed")
+        brief = _make_brief(product_type="sublimation", layout_type="full_bleed")
         prompt = build_flux_prompt(brief).lower()
 
         assert "mockup" in prompt
@@ -373,14 +369,14 @@ class TestBuildFluxPrompt:
     def test_the_prompt_says_the_artwork_is_not_the_object_it_is_printed_on(self) -> None:
         # A scene that names the product makes the model draw the product
         # (issue #195).
-        brief = _make_brief(product_type="dtf_apparel", layout_type="full_bleed")
+        brief = _make_brief(product_type="sublimation", layout_type="full_bleed")
         prompt = build_flux_prompt(brief).lower()
 
         assert "print artwork" in prompt
         assert "not the object it is printed on" in prompt
 
     def test_the_prompt_names_the_products_that_must_not_be_drawn(self) -> None:
-        brief = _make_brief(product_type="dtf_apparel", layout_type="full_bleed")
+        brief = _make_brief(product_type="sublimation", layout_type="full_bleed")
         prompt = build_flux_prompt(brief).lower()
 
         for product in ("bag", "tote", "mug", "shirt"):
@@ -476,6 +472,134 @@ class TestBuildFluxPrompt:
         prompt = build_flux_prompt(brief)
 
         assert "Do not draw anything else." not in prompt
+
+
+def _art_only(scene: str, **overrides: Any) -> DesignBrief:
+    return _make_brief(
+        layout_type="full_bleed",
+        copy_mode="no_text",
+        headline_text=None,
+        tagline_text=None,
+        scene_description=scene,
+        style_preset="vintage_screenprint",
+        **overrides,
+    )
+
+
+class TestDtfScenePrompt:
+    @pytest.mark.parametrize(
+        "scene",
+        [
+            "coffee mugs and tools arranged on a wooden shelf",
+            "a stylized mountain peak in muted earth tones",
+            "a row of ordinary objects that a person loves: a mug and a key",
+            "a dictionary entry for a welder's tool",
+            "three ceramic mugs, each with a small expressive face",
+            "a sourdough loaf with a detective hat",
+            "a mason jar of sourdough starter",
+        ],
+    )
+    def test_an_object_scene_gets_no_person_guidance(self, scene: str) -> None:
+        prompt = build_flux_prompt(_art_only(scene)).lower()
+
+        assert "if a person appears" not in prompt
+        assert "husband and wife" not in prompt
+        assert "family" not in prompt
+
+    @pytest.mark.parametrize(
+        "scene",
+        [
+            "a family silhouette watching fireworks",
+            "an elderly couple kneeling beside a cross",
+            "a tiny plumber fixing a giant pipe",
+            "a barista standing beside a coffee bean",
+            "a running figure with a cross on the chest",
+            "two hikers on a ridge",
+            "a saint holding a lily",
+            "a traditional nativity scene",
+            "a group of friends around a campfire",
+        ],
+    )
+    def test_a_scene_with_people_keeps_the_person_guidance(self, scene: str) -> None:
+        prompt = build_flux_prompt(_art_only(scene)).lower()
+
+        assert "modest everyday clothes" in prompt
+        assert "husband and wife" in prompt
+
+    def test_feedback_that_adds_a_person_brings_the_guidance(self) -> None:
+        brief = _art_only("a mountain peak", regeneration_feedback="add a family in front")
+
+        assert "husband and wife" in build_flux_prompt(brief).lower()
+
+    def test_the_prompt_names_no_apparel_or_products(self) -> None:
+        prompt = build_flux_prompt(_art_only("a mountain peak")).lower()
+
+        for word in ("apparel", "dtf", "shirt", "garment", "tote", "mockup", "mug", "printed on"):
+            assert word not in prompt
+
+    def test_a_garment_named_in_the_style_is_left_out(self) -> None:
+        prompt = build_flux_prompt(_art_only("a mountain peak, distressed band tee style")).lower()
+
+        assert "a mountain peak" in prompt
+        assert "tee" not in prompt
+
+    @pytest.mark.parametrize(
+        ("scene", "kept", "gone"),
+        [
+            (
+                "Vintage clocks showing 6:00 and 7:00, bold lines against dark navy background",
+                "vintage clocks showing 6:00 and 7:00, bold lines",
+                "dark navy",
+            ),
+            (
+                "a clock face fading into a patterned background, with scattered stars",
+                "a clock face, with scattered stars",
+                "patterned",
+            ),
+            (
+                "Fireworks burst in deep navy sky with gold sparklers",
+                "fireworks burst with gold sparklers",
+                "sky",
+            ),
+            ("a dove under a starry night sky", "a dove", "starry"),
+            ("a loaf of bread, with a cream backdrop", "a loaf of bread", "cream backdrop"),
+            ("a paper crane. No background color", "a paper crane", "no background color"),
+            (
+                "a grandma with confetti in the background",
+                "a grandma with confetti",
+                "in the background",
+            ),
+        ],
+    )
+    def test_a_backdrop_in_the_scene_is_left_out(self, scene: str, kept: str, gone: str) -> None:
+        prompt = build_flux_prompt(_art_only(scene)).lower()
+
+        assert kept in prompt
+        assert gone not in prompt
+
+    def test_a_sky_that_is_the_subject_stays(self) -> None:
+        scene = "horizon line where ocean meets sky with a tiny sailboat"
+
+        assert scene in build_flux_prompt(_art_only(scene)).lower()
+
+    def test_a_scene_that_is_only_a_backdrop_is_still_drawn(self) -> None:
+        assert "starry night sky" in build_flux_prompt(_art_only("starry night sky")).lower()
+
+    def test_a_single_subject_is_not_repeated_as_a_pattern(self) -> None:
+        for index in range(20):
+            prompt = build_flux_prompt(
+                _art_only("a mountain peak", concept=f"concept {index}")
+            ).lower()
+
+            assert "pattern" not in prompt
+            assert "repeated" not in prompt
+
+    def test_sublimation_keeps_its_backdrop(self) -> None:
+        brief = _make_brief(
+            product_type="sublimation", scene_description="a dove against a navy background"
+        )
+
+        assert "against a navy background" in build_flux_prompt(brief)
 
 
 class TestGenerateImage:

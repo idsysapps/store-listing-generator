@@ -26,7 +26,8 @@ __all__ = [
 ]
 
 # How a person is drawn when the artwork includes one. The sentence is a
-# constraint on people who appear. It does not ask the model to add a person.
+# constraint on people who appear. Qwen still adds people when it reads it,
+# so DTF scenes get it only when they show people (issue #427).
 PERSON_CONSTRAINT: Final[str] = (
     "If a person appears, draw a man, a woman, a boy, or a girl in modest "
     "everyday clothes. A couple is a husband and wife. A family is parents "

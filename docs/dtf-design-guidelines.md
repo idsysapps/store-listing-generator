@@ -41,11 +41,17 @@ needs.
   above or below the art when the subject reaches into the template's clear
   zone. A clear template zone is kept as it is; if the ink leaves no clear
   band, the template zone is the fallback.
-- `build_flux_prompt` asks for the pictured subject as isolated print artwork
-  on magenta. It does not tell the image model to draw the shirt, tote, or
-  mockup. "The garment is the background" means transparent pixels, so the
-  real shirt colour shows through. A drawn garment would print as a
-  shirt-shaped patch of ink.
+- `build_flux_prompt` asks for the pictured subject as a standalone
+  illustration on magenta. "The garment is the background" means transparent
+  pixels, so the real shirt colour shows through. A drawn garment would print
+  as a shirt-shaped patch of ink.
+- Qwen draws words it reads inside a condition or a prohibition, so the
+  prompt for a DTF scene without a silhouette only says what to draw. It
+  names no apparel or products, and the retry after a mockup does the same.
+  The guidance on how to draw people is included only when the scene or the
+  regeneration feedback shows people. Requests for a background, a sky behind
+  the subject, or a garment style are removed from the scene
+  (`scene_cleanup.py`).
 - Every DTF render is rejected when the magenta key covers too little of the
   frame. That catches a product photo before background removal. A silhouette
   brief then keys the magenta locally; other DTF briefs still use BiRefNet.
