@@ -119,4 +119,5 @@ actually offers; never invent a garment colour.
   phrase and keep any live trend the brief merged in (`lockup_copy.py`).
 - A headstone carries text only when the design is about a graveyard.
 - A batch is shared out over the active colours of the same garment at the
-  same cost (`spread_garment_colours`).
+  same cost, and a brief that named no garment is given one that fits its
+  product (`spread_garment_colours`).

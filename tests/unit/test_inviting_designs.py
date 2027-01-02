@@ -193,8 +193,8 @@ class TestGarmentSpread:
 
         assert spread_garment_colours(briefs, catalog) == briefs
 
-    def test_a_brief_without_a_garment_is_left_alone(self) -> None:
-        assert spread_garment_colours([_brief()], [_shirt("White")]) == [_brief()]
+    def test_a_brief_stays_without_a_garment_when_none_is_offered(self) -> None:
+        assert spread_garment_colours([_brief()], []) == [_brief()]
 
     @pytest.mark.parametrize("garment", ("Carolina Blue Mist", "True Celadon", "Cherry Blossom"))
     def test_tinted_garments_get_saturated_readable_ink(self, garment: str) -> None:
