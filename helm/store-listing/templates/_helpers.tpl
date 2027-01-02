@@ -27,6 +27,13 @@ Create a default fully qualified app name for redis.
 {{- end }}
 
 {{/*
+Create a default fully qualified app name for qdrant.
+*/}}
+{{- define "store-listing.qdrant.fullname" -}}
+{{- printf "%s-qdrant" (include "store-listing.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/*
 Create a default fully qualified app name for app.
 */}}
 {{- define "store-listing.app.fullname" -}}

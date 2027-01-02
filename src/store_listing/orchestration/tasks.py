@@ -705,6 +705,7 @@ def curate_seeds_task(chain_depth: int = 0) -> dict:
     _check_llm_model(client, model)
     result = curate_seeds(DatabaseClient(), client.chat.completions, model)
     result["llm_model"] = model
+    result["trend_index"] = _sync_trend_index_quietly()
 
     remaining = result.get("remaining", 0)
     daily_capacity = _daily_curation_capacity()
@@ -763,6 +764,34 @@ def create_custom_brief_task(
     return result
 
 
+def _sync_trend_index_quietly() -> dict:
+    """Refresh the derived index. A failure leaves current brief behavior unchanged."""
+    try:
+        return sync_trend_index_task()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Trend index sync skipped: %s", exc)
+        return {"status": "error", "reason": str(exc)}
+
+
+@celery_app.task
+def sync_trend_index_task() -> dict:
+    """Rebuild or refresh the derived Qdrant trend index from Postgres."""
+    from store_listing.orchestration.trend_index import (
+        build_embedder,
+        build_index,
+        qdrant_configured,
+        sync_trend_index,
+    )
+
+    if not qdrant_configured():
+        return {"status": "skipped", "reason": "QDRANT_URL not set"}
+    try:
+        return sync_trend_index(DatabaseClient(), build_embedder(), build_index())
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Trend index sync failed: %s", exc)
+        return {"status": "error", "reason": str(exc)}
+
+
 @celery_app.task
 def generate_design_briefs_task() -> dict:
     """LLM-driven design brief generation from curated trend signals."""
@@ -777,6 +806,7 @@ def generate_design_briefs_task() -> dict:
     _check_llm_model(client, model)
     enabled = enabled_product_types(DatabaseClient())
     logger.info("Product types in production: %s", ", ".join(enabled))
+    _sync_trend_index_quietly()
     result = generate_design_briefs(
         DatabaseClient(), client.chat.completions, model, enabled=enabled
     )
