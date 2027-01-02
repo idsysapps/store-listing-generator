@@ -18,6 +18,7 @@ from datetime import UTC, date, datetime
 from typing import Any, Final, Protocol
 
 from store_listing.orchestration.art_direction import family_for, preset_for
+from store_listing.orchestration.brand_guard import licensed_brand
 from store_listing.orchestration.brief_mix import (
     BRIEF_MIX_REGENERATE_ONCE,
     DEVOTION_CAP_REGENERATE_ONCE,
@@ -30,6 +31,7 @@ from store_listing.orchestration.brief_mix import (
     enforce_style_mix,
     event_theme_for_query,
     evergreen_count,
+    is_devotion_seed,
     known_event_names,
 )
 from store_listing.orchestration.brief_prompts import (
@@ -63,7 +65,9 @@ from store_listing.orchestration.design_silhouettes import (
     assign_batch_silhouettes,
     plan_silhouette_slots,
     reserve_observance_drawing,
+    silhouette_for,
     silhouette_rules,
+    slot_shape,
 )
 from store_listing.orchestration.design_templates import (
     LEGACY_LAYOUTS,
@@ -75,6 +79,7 @@ from store_listing.orchestration.design_templates import (
 from store_listing.orchestration.guiding_trends import related_guiding_phrases, trends_from_payloads
 from store_listing.orchestration.headline_voice import DEFAULT_VOICE, normalise_voice, screen_text
 from store_listing.orchestration.idea_devices import (
+    DEVICE_IDS,
     device_for,
     idea_device_rules,
     plan_device_slots,
@@ -109,6 +114,14 @@ from store_listing.orchestration.seed_curation import (
     _log_llm_response,
     inherit_parent_seasons,
 )
+from store_listing.orchestration.subject_freshness import (
+    copied_example,
+    find_near_duplicate,
+    overused_subjects,
+    same_topic,
+    seed_topic,
+    stray_subject,
+)
 from store_listing.orchestration.text_integration import (
     ATTACHABLE_CARRIERS,
     SURFACE_METHODS,
@@ -119,6 +132,7 @@ from store_listing.orchestration.text_integration import (
     carrier_is_attached,
     check_text_plan_fit,
     check_text_plan_mix,
+    headstone_fits,
     infer_surface,
     read_text_plan_response,
     text_plan_from_value,
@@ -213,31 +227,34 @@ def system_prompt(enabled: Sequence[str] | None = None) -> str:
         "A high-confidence design may use a premium blank; a weaker one should use a budget "
         "or standard blank.\n"
         "- If the first material's color is black or dark, the black areas of the design are "
-        "the shirt, not ink: design light highlights and lines. If it is light or white, the "
-        "design is printed in ink.\n"
+        "the shirt, not ink: design in bright, light colours. If it is light or white, the "
+        "design is printed in ink. Vary the garment colour across the batch.\n"
         "- Never write the headline, the tagline, or a label into the scene. "
         "label_plates is how a picture carries short labels that must be read, "
         "such as the keys of a control. Each plate is a region and an ordered "
         "list of marks, and each mark is at most four characters. The scene "
         "describes those controls as blank shapes and does not contain the "
         "marks. Omit label_plates when the picture has no such labels.\n"
-        "- font_color must contrast with the first material's color: a light ink on a "
-        "black/dark garment, a dark ink on a white/light garment.\n"
+        "- font_color must contrast with the first material's color: a bright, light "
+        "coloured ink on a black/dark garment, a deep coloured ink on a white/light garment.\n"
         "- Only recommend a material whose product_type matches the brief.\n"
         "- If no materials are available for the product_type, omit recommended_materials.\n\n"
         "IMPORTANT: Do not suggest designs requiring licensed IP (movie characters, "
         "team logos, brand names). Create original concepts inspired by cultural moments.\n\n"
         "Return ONLY valid JSON with this exact structure:\n"
-        '{"briefs": [{"concept": "...", "product_type": "...", "specific_products": [...], '
+        '{"briefs": [{"brief": 1, "silhouette": "the silhouette of that brief slot", '
+        '"source_seed_ids": [the seed_id of that brief slot], '
+        '"concept": "the joke or attitude behind the design, in a few words", '
+        '"product_type": "...", "specific_products": [...], '
         '"audience": "...", "visual_style": "...", "confidence": 0-100, '
-        '"reasoning": "...", "source_seed_ids": [id1, id2], '
-        '"layout_type": "auto", "headline_text": "...", '
-        '"tagline_text": "...", "copy_mode": "type_hero | caption | no_text", '
+        '"reasoning": "...", '
+        '"layout_type": "auto", "headline_text": "... or null", '
+        '"tagline_text": "... or null", "copy_mode": "caption", '
         '"kicker_text": "... or null", "subtitle_text": "... or null", '
-        '"footer_text": "... or null", "font_color": "#000000", '
+        '"footer_text": "... or null", "font_color": "#RRGGBB", '
         '"voice": "deadpan | loud | cozy", '
         '"idea_device": "juxtaposition | transformation | scale | narrative | '
-        'collection | pattern", '
+        'collection | pattern or null", '
         '"style_preset": "vintage_screenprint | seventies_retro | halftone_comic | '
         "riso_two_color | hand_inked_woodcut | kawaii_flat | art_nouveau | "
         'distressed_band_tee", '
@@ -621,15 +638,23 @@ def _drop_repeated_concepts(
     briefs: Sequence[DesignBrief],
     recent_concepts: Sequence[str],
     rejections: list[str],
+    *,
+    seeds: dict[int, str] | None = None,
+    events: Sequence[str] = (),
 ) -> list[DesignBrief]:
-    """The briefs whose concept the store already has.
+    """The briefs whose concept the store does not have yet.
 
     The model is asked to write something new, but the same seed pool comes
     back every day and the model often lands on the same scene again. A
     repeat is a duplicate product, so it is dropped and the reason is
     collected for the batch that is asked again (issue #270).
+
+    A reworded repeat, a copy of an old prompt example and an overused
+    subject that has nothing to do with the brief's seeds go too (issue #423).
     """
-    seen = {_concept_key(concept) for concept in recent_concepts if concept and concept.strip()}
+    known = [concept for concept in recent_concepts if concept and concept.strip()]
+    seen = {_concept_key(concept) for concept in known}
+    overused = overused_subjects(known)
     kept: list[DesignBrief] = []
     for brief in briefs:
         key = _concept_key(brief.concept)
@@ -639,9 +664,47 @@ def _drop_repeated_concepts(
         if key in seen:
             rejections.append(f"the concept '{brief.concept}' is already in the store")
             continue
+        reason = _stale_reason(brief, known, overused, seeds or {}, events)
+        if reason is not None:
+            logger.info("Dropping brief %r: %s", brief.concept, reason)
+            rejections.append(reason)
+            continue
         seen.add(key)
+        known.append(brief.concept)
         kept.append(brief)
     return kept
+
+
+def _stale_reason(
+    brief: DesignBrief,
+    known: Sequence[str],
+    overused: Sequence[str],
+    seeds: dict[int, str],
+    events: Sequence[str],
+) -> str | None:
+    """Why a brief is too close to something the store has seen, or None."""
+    twin = find_near_duplicate(brief.concept, known)
+    if twin is not None:
+        return f"the concept '{brief.concept}' repeats '{twin}', which is already in the store"
+    lines = (
+        brief.kicker_text or brief.stacked_kicker,
+        brief.headline_text,
+        brief.subtitle_text,
+        brief.tagline_text,
+        brief.footer_text,
+    )
+    # A line split across a lockup's fields is read as one.
+    joined = " ".join(line for line in lines if line)
+    for text in (brief.concept, brief.scene_description, joined):
+        example = copied_example(text)
+        if example is not None:
+            return f"the brief '{brief.concept}' copies the worn-out idea '{example}'"
+    own = [seeds[seed_id] for seed_id in brief.source_seed_ids if seed_id in seeds]
+    # A brief that names no seed may have come from any of them.
+    stray = stray_subject(brief.concept, overused, own or list(seeds.values()))
+    if stray is not None and (not events or stray_subject(stray, overused, events)):
+        return f"the subject '{stray}' is overused and has nothing to do with its seed"
+    return None
 
 
 def _material_cost_tier(cost: float | None, median: float) -> str:
@@ -734,7 +797,9 @@ def build_brief_prompt(
         "max_briefs": MAX_BRIEFS,
         # One device per brief, so the batch covers the vocabulary instead of
         # the model writing the same still life eight times (issue #240).
-        "brief_slots": _brief_slots(today, observance=bool(context)),
+        "brief_slots": _brief_slots(
+            today, observance=bool(context), candidates=truncated, context=context
+        ),
         "signals_by_source": dict(by_source),
     }
     if guiding_trends:
@@ -742,10 +807,11 @@ def build_brief_prompt(
             _guiding_trend_payload(trend) for trend in guiding_trends if trend.get("query")
         ]
 
-    if recent_concepts:
-        # The store already has these scenes; the model must write others
-        # (issue #270).
-        payload["concepts_to_avoid"] = list(recent_concepts)
+    overused = overused_subjects(recent_concepts)
+    if overused:
+        # Only a few overused subjects. The full list of stored concepts was
+        # read as material to write from (issues #270, #423).
+        payload["overused_subjects"] = overused
 
     if materials:
         payload["available_materials"] = _enrich_materials_for_prompt(materials)
@@ -819,7 +885,12 @@ def _brief_from(
         confidence = 0
     confidence = max(0, min(100, confidence))
 
-    source_seed_ids = [i for i in b.get("source_seed_ids", []) if isinstance(i, int)]
+    raw_ids = b.get("source_seed_ids") or []
+    if not isinstance(raw_ids, list):
+        raw_ids = [raw_ids]
+    source_seed_ids = [
+        int(i) for i in raw_ids if isinstance(i, int) or (isinstance(i, str) and i.isdigit())
+    ]
 
     raw_layout = b.get("layout_type")
     layout_type = raw_layout if raw_layout in VALID_LAYOUT_TYPES else "full_bleed"
@@ -1162,6 +1233,63 @@ def _usable_materials(
     return usable
 
 
+def _same_blank(first: dict[str, Any], second: dict[str, Any]) -> bool:
+    """Whether two materials are one garment in different colours at one cost."""
+    return all(
+        first.get(key) == second.get(key)
+        for key in ("name", "brand", "substrate_type", "unit_cost", "product_type")
+    )
+
+
+def spread_garment_colours(
+    briefs: Sequence[DesignBrief], materials: Sequence[dict[str, Any]] | None
+) -> list[DesignBrief]:
+    """The batch shared out over the colours its garment comes in.
+
+    The model put nearly every design on the same shirt. A brief keeps its
+    colour while that colour is among the least used, and otherwise moves to
+    another offered colour of the same garment at the same cost.
+    """
+    used: defaultdict[str, int] = defaultdict(int)
+    spread: list[DesignBrief] = []
+    for brief in briefs:
+        chosen = brief.recommended_materials or []
+        colour = (brief.garment_color or "").lower()
+        if not colour or brief.personal_use or brief.product_type != "dtf_apparel":
+            spread.append(brief)
+            continue
+        options: dict[str, dict[str, Any]] = {colour: chosen[0]}
+        for material in materials or ():
+            other = material.get("color")
+            if isinstance(other, str) and other.strip() and _same_blank(chosen[0], material):
+                options.setdefault(other.strip().lower(), material)
+        pick = min(options, key=lambda name: used[name])
+        used[pick] += 1
+        if pick != colour:
+            garment = dict(options[pick])
+            rest = [m for m in chosen[1:] if m.get("external_id") != garment.get("external_id")]
+            brief = replace(brief, recommended_materials=[garment, *rest])
+        spread.append(brief)
+    return spread
+
+
+def _as_lockup_answer(b: dict[str, Any], *, has_scene: bool) -> dict[str, Any]:
+    """An answer for a lettered layout, with its lines kept.
+
+    The layout decides the copy mode. A stray 'no_text' or 'text_only' in the
+    answer used to throw away the lines the model had just written.
+    """
+    if merchandise_rejection(b) is not None:
+        return b
+    answer = {**b, "copy_mode": CAPTION, "layout_type": "auto"}
+    scene = b.get("scene_description")
+    if not has_scene or (
+        isinstance(scene, str) and scene.strip().lower() in ("", "null", "none", "n/a")
+    ):
+        answer["scene_description"] = None
+    return answer
+
+
 def read_brief_response(
     text: str,
     enabled: Sequence[str] | None = None,
@@ -1190,15 +1318,29 @@ def read_brief_response(
     result: list[DesignBrief] = []
     seen: set[tuple[str, str]] = set()
     for index, b in enumerate(raw_briefs):
+        # The layout the answer says it wrote for. The assignment moves the
+        # brief to a slot of that layout and then locks it (issue #423).
+        written_for = b.get("silhouette")
+        spec = (
+            silhouette_for(re.sub(r"[\s-]+", "_", written_for.strip()))
+            if isinstance(written_for, str)
+            else None
+        )
+        if spec is not None and spec.copy_mode == CAPTION:
+            b = _as_lockup_answer(b, has_scene=spec.layout_type != "text_only")
         brief = _brief_from(b, enabled, materials, rejections)
         if brief is None:
             continue
+        if spec is not None:
+            brief = replace(brief, silhouette=spec.id)
         # A repeated batch must not become two briefs.
         key = (brief.concept, brief.product_type)
         if key in seen:
             continue
         seen.add(key)
         named = b.get("brief")
+        if isinstance(named, str) and named.strip().isdigit():
+            named = int(named.strip())
         slot = named - 1 if isinstance(named, int) and named >= 1 else index
         result.append(replace(brief, prompt_slot=slot))
 
@@ -1375,7 +1517,31 @@ def generate_design_briefs(
     if briefs is None:
         return {"status": "error", "error": error or "LLM brief generation failed"}
 
-    briefs = _drop_repeated_concepts(briefs, recent_concepts, rejections)
+    seed_queries = {
+        c.active_seed_id: " ".join(filter(None, (c.query, c.theme))) for c in candidates
+    }
+    event_names = [str(event.get("name") or "") for event in context]
+
+    slot_seeds = {
+        slot["brief"] - 1: slot["seed_id"]
+        for slot in _brief_slots(
+            today, observance=bool(context), candidates=candidates, context=context
+        )
+        if "seed_id" in slot
+    }
+
+    def fresh(batch: Sequence[DesignBrief]) -> list[DesignBrief]:
+        linked = [
+            replace(brief, source_seed_ids=[slot_seeds[brief.prompt_slot]])
+            if not brief.source_seed_ids and brief.prompt_slot in slot_seeds
+            else brief
+            for brief in batch
+        ]
+        return _drop_repeated_concepts(
+            linked, recent_concepts, rejections, seeds=seed_queries, events=event_names
+        )
+
+    briefs = fresh(briefs)
 
     if rejections and BRIEF_TEXT_REGENERATE_ONCE:
         # The text of some briefs was rejected. Ask once more and say what was
@@ -1397,7 +1563,8 @@ def generate_design_briefs(
                     f"rejected: {'; '.join(rejections[:5])}. Write new briefs whose headline "
                     "is a line a buyer would wear: it says something in the voice of the "
                     "brief, it is not a caption of the picture, it is not a list of nouns "
-                    "and it names no brand or franchise."
+                    "and it names no brand or franchise. Every brief takes a new subject "
+                    "from its own seed."
                 ),
             ],
         )
@@ -1407,8 +1574,12 @@ def generate_design_briefs(
         if retry_error:
             logger.warning("The second brief attempt failed: %s", retry_error)
         if retry_briefs:
+            # A slot has one seed, so a second answer for a filled slot would
+            # repeat that subject (issue #423).
+            filled = {brief.prompt_slot for brief in briefs if brief.prompt_slot in slot_seeds}
+            retry_briefs = [brief for brief in retry_briefs if brief.prompt_slot not in filled]
             briefs = _merge_briefs(briefs, retry_briefs)
-            briefs = _drop_repeated_concepts(briefs, recent_concepts, rejections)
+            briefs = fresh(briefs)
 
     valid_ids = {c.active_seed_id for c in candidates}
     batch_id = today.isoformat()
@@ -1446,6 +1617,7 @@ def generate_design_briefs(
             today,
             materials=materials,
             enabled=enabled,
+            recent_concepts=recent_concepts,
             guiding_trends=guiding_trends,
             extra_instructions=[
                 (
@@ -1460,6 +1632,7 @@ def generate_design_briefs(
         )
         if retry_error:
             logger.warning("The second brief attempt failed: %s", retry_error)
+        retry_briefs = fresh(retry_briefs or [])
         if retry_briefs:
             retry_kept, retry_dropped = enforce_brief_mix(retry_briefs, seed_themes)
             retry_evergreen = evergreen_count(retry_kept, seed_themes)
@@ -1499,6 +1672,7 @@ def generate_design_briefs(
             retry_briefs, retry_error = None, str(exc)
         if retry_error:
             logger.warning("The live-event retry failed: %s", retry_error)
+        retry_briefs = fresh(retry_briefs or [])
         if retry_briefs:
             retry_kept, retry_dropped = enforce_brief_mix(retry_briefs, seed_themes)
             if set(missing_events) <= _event_themes_of(retry_kept, seed_themes):
@@ -1540,6 +1714,7 @@ def generate_design_briefs(
         )
         if retry_error:
             logger.warning("The devotion retry failed: %s", retry_error)
+        retry_briefs = fresh(retry_briefs or [])
         if retry_briefs:
             retry_kept, retry_dropped = enforce_brief_mix(retry_briefs, seed_themes)
             retry_kept, style_dropped = enforce_style_mix(retry_kept)
@@ -1580,7 +1755,13 @@ def generate_design_briefs(
     )
 
     if copy_review_enabled():
-        kept, copy_issues = review_batch_copy(llm_completions, model, kept)
+        kept, copy_issues = review_batch_copy(
+            llm_completions,
+            model,
+            kept,
+            seeds={c.active_seed_id: c.query for c in candidates},
+            trends=[str(trend["query"]) for trend in guiding_trends if trend.get("query")],
+        )
         if copy_issues:
             logger.info("Copy review: %s", "; ".join(copy_issues))
         if not kept:
@@ -1605,6 +1786,8 @@ def generate_design_briefs(
 
     mix = classify_brief_mix(kept, seed_themes)
     logger.info("Design brief mix: %s", mix.summary())
+
+    kept = spread_garment_colours(kept, materials)
 
     # The design is written; now put a price on it. The pricing model sees the
     # actual template, the calculated print size/cost and the material cost,
@@ -1706,29 +1889,169 @@ def assign_batch_templates(briefs: Sequence[DesignBrief], batch_id: str) -> list
     ]
 
 
-def _brief_slots(today: date, *, observance: bool) -> list[dict[str, Any]]:
+def _seed_theme(candidate: BriefableCandidate) -> str | None:
+    theme = candidate.theme or event_theme_for_query(candidate.query)
+    return theme if theme in known_event_names() else None
+
+
+def _slot_seeds(
+    candidates: Sequence[BriefableCandidate],
+    context: Sequence[dict[str, Any]],
+    count: int,
+    observance_index: int | None,
+) -> dict[int, BriefableCandidate]:
+    """One seed for each slot, so every brief has a subject of its own.
+
+    Left to choose from twenty seeds, the model blended them or ignored them
+    (issue #423). Different topics come first, an event gets no more slots
+    than the mix allows, and the observance row gets a seed of its event.
+    """
+    usable = [
+        candidate
+        for candidate in candidates[:MAX_SEEDS_PER_BRIEF]
+        if seed_topic(candidate.query) is not None
+        and content_rejection(("seed", candidate.query)) is None
+        and licensed_brand(candidate.query) is None
+    ]
+    live = [str(event.get("name")) for event in context if event.get("name")]
+
+    def live_event(candidate: BriefableCandidate) -> str | None:
+        named = event_theme_for_query(candidate.query.replace("_", " "))
+        for theme in (candidate.theme, named):
+            if theme in live:
+                return theme
+        return None
+
+    chosen: dict[int, BriefableCandidate] = {}
+    per_theme: dict[str, int] = defaultdict(int)
+    seasonal_room = max(0, count - MIN_EVERGREEN_BRIEFS)
+    devotions = 0
+
+    def take(index: int, candidate: BriefableCandidate) -> bool:
+        nonlocal seasonal_room, devotions
+        theme = _seed_theme(candidate)
+        devout = is_devotion_seed(candidate.query, candidate.theme)
+        if devout and devotions >= MAX_DEVOTIONAL_BRIEFS:
+            return False
+        if theme is not None:
+            if per_theme[theme] >= MAX_BRIEFS_PER_THEME or seasonal_room <= 0:
+                return False
+            per_theme[theme] += 1
+            seasonal_room -= 1
+        devotions += devout
+        chosen[index] = candidate
+        return True
+
+    if observance_index is not None:
+        for candidate in usable:
+            if live_event(candidate) and take(observance_index, candidate):
+                break
+
+    # A seed of each live event goes first, then the rest in their order.
+    leaders: dict[str, BriefableCandidate] = {}
+    covered = {live_event(candidate) for candidate in chosen.values()}
+    for candidate in usable:
+        event = live_event(candidate)
+        if event and event not in covered:
+            leaders.setdefault(event, candidate)
+    ordered = [*leaders.values(), *(c for c in usable if c not in leaders.values())]
+
+    free = [index for index in range(count) if index not in chosen]
+    for distinct in (True, False):
+        for candidate in ordered:
+            if not free:
+                return chosen
+            if candidate in chosen.values():
+                continue
+            if distinct and any(same_topic(candidate.query, c.query) for c in chosen.values()):
+                continue
+            if take(free[0], candidate):
+                free.pop(0)
+    # Too few seeds for the batch: the everyday ones take another angle.
+    spare = [
+        candidate
+        for candidate in chosen.values()
+        if _seed_theme(candidate) is None and not is_devotion_seed(candidate.query, candidate.theme)
+    ]
+    for offset, index in enumerate(free):
+        if spare:
+            chosen[index] = spare[offset % len(spare)]
+    return chosen
+
+
+def _brief_slots(
+    today: date,
+    *,
+    observance: bool,
+    candidates: Sequence[BriefableCandidate] = (),
+    context: Sequence[dict[str, Any]] = (),
+) -> list[dict[str, Any]]:
     """The device and silhouette each brief is written against.
 
-    An upcoming observance reserves one slot as a still row. The greeting for
+    An upcoming observance reserves one slot as a row. The greeting for
     that row is set in type afterwards. The picture does not include the blank.
+
+    Each slot carries the shape of its lines, and a slot without a picture
+    has no idea device: a device there made the model invent a scene for a
+    lettering shirt (issue #423).
     """
-    batch_id = today.isoformat()
-    devices = plan_device_slots(MAX_BRIEFS, batch_id)
-    silhouettes = plan_silhouette_slots(MAX_BRIEFS, batch_id)
-    observance_index: int | None = None
-    if observance:
-        silhouettes, devices, observance_index = reserve_observance_drawing(silhouettes, devices)
+    silhouettes, devices, observance_index = _slot_plan(
+        MAX_BRIEFS, today.isoformat(), observance=observance
+    )
+    seeds = _slot_seeds(candidates, context, MAX_BRIEFS, observance_index)
     slots: list[dict[str, Any]] = []
     for index, (device, silhouette) in enumerate(zip(devices, silhouettes, strict=True)):
-        slot: dict[str, Any] = {
-            "brief": index + 1,
-            "idea_device": device,
-            "silhouette": silhouette,
-        }
+        slot: dict[str, Any] = {"brief": index + 1}
+        seed = seeds.get(index)
+        if seed is not None:
+            slot["seed"] = seed_topic(seed.query)
+            slot["seed_id"] = seed.active_seed_id
         if index == observance_index:
             slot["observance_drawing"] = True
+            names = [str(event["name"]) for event in context if event.get("name")]
+            if names:
+                own = (
+                    [seed.theme, event_theme_for_query(seed.query.replace("_", " "))]
+                    if seed
+                    else []
+                )
+                event_name = next((name for name in own if name in names), names[0])
+                slot["event"] = str(event_name).replace("_", " ")
+        slot["silhouette"] = silhouette
+        slot["shape"] = slot_shape(silhouette)
+        slot["idea_device"] = device
         slots.append(slot)
     return slots
+
+
+def _slot_plan(
+    count: int, batch_id: str, *, observance: bool
+) -> tuple[list[str | None], list[str | None], int | None]:
+    """The silhouettes and devices of a batch, with devices only on pictures."""
+    silhouettes = plan_silhouette_slots(count, batch_id)
+    rotation = plan_device_slots(count, batch_id)
+    observance_index: int | None = None
+    if observance:
+        silhouettes, _, observance_index = reserve_observance_drawing(silhouettes, rotation)
+    # A row or a ring is a set. Every other layout draws one subject.
+    single = [device for device in DEVICE_IDS if device not in ("collection", "pattern")]
+    order = [device for device in dict.fromkeys(rotation) if device in single]
+    order += [device for device in single if device not in order]
+    spare = iter(order * (count // len(order) + 1))
+    devices: list[str | None] = []
+    for index, silhouette in enumerate(silhouettes):
+        spec = silhouette_for(silhouette)
+        if index == observance_index or silhouette == "icon_wreath":
+            devices.append("collection")
+        elif silhouette == "icon_row":
+            # The copy review spares a collection row, which is meant for
+            # the observance row alone.
+            devices.append("pattern")
+        elif spec is not None and spec.layout_type == "text_only":
+            devices.append(None)
+        else:
+            devices.append(next(spare))
+    return silhouettes, devices, observance_index
 
 
 def assign_batch_devices(
@@ -1747,22 +2070,20 @@ def assign_batch_devices(
     An observance batch keeps the collection device on the row the prompt
     reserved, matched by ``prompt_slot`` against the same plan.
     """
-    if not observance:
+    if not observance and planned is None:
         return [
             replace(brief, idea_device=device)
             for brief, device in zip(briefs, plan_device_slots(len(briefs), batch_id), strict=True)
         ]
     count = planned if planned is not None else len(briefs)
-    _, devices, _ = reserve_observance_drawing(
-        plan_silhouette_slots(count, batch_id),
-        plan_device_slots(count, batch_id),
-    )
+    _, devices, _ = _slot_plan(count, batch_id, observance=observance)
     assigned: list[DesignBrief] = []
     for index, brief in enumerate(briefs):
         slot_index = brief.prompt_slot
         if not isinstance(slot_index, int) or not 0 <= slot_index < len(devices):
             slot_index = index if index < len(devices) else 0
-        assigned.append(replace(brief, idea_device=devices[slot_index]))
+        # A picture written for a lettering slot keeps the device it named.
+        assigned.append(replace(brief, idea_device=devices[slot_index] or brief.idea_device))
     return assigned
 
 
@@ -1958,6 +2279,18 @@ def _apply_text_plans(
         index = indexes[number - 1]
         brief = result[index]
         plan = _sanitise_text_plan(planned.plan, brief.product_type)
+        if plan.carrier == "headstone" and not headstone_fits(
+            brief.concept, brief.scene_description, brief.headline_text, brief.tagline_text
+        ):
+            fallback = plan.non_carrier_method
+            plan = replace(
+                plan,
+                method=fallback if fallback and fallback not in SURFACE_METHODS else "painted",
+                carrier="none",
+                carrier_description=None,
+                region="any",
+                surface="none",
+            )
         scene = brief.scene_description
         if planned.scene_description:
             scene = planned.scene_description

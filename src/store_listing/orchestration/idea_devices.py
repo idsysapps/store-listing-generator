@@ -7,8 +7,9 @@ prompt asked for "ONE idea, not a list of objects", and the model wrote
 There is no idea in that, only a subject (issue #240).
 
 An idea device is *how* the scene is built, not what it is about. The closed
-vocabulary below carries an instruction and evergreen examples, so the model
-does not fall back on the first noun it thought of. Each brief of a batch is
+vocabulary below carries an instruction, so the model does not fall back on
+the first noun it thought of. The devices carry no example scenes: the model
+copied those word for word, whatever the seed was about (issue #423). Each brief of a batch is
 given a device slot, so the batch covers the vocabulary instead of the model
 picking the same safe device eight times.
 """
@@ -36,63 +37,38 @@ class IdeaDevice:
     id: str
     label: str
     instruction: str
-    examples: tuple[str, ...]
 
 
 IDEA_DEVICES: Final[dict[str, IdeaDevice]] = {
     "juxtaposition": IdeaDevice(
         id="juxtaposition",
         label="Juxtaposition",
-        instruction="two things that do not belong together, together, doing something ordinary",
-        examples=(
-            "a goldfish in a business suit at a tiny desk",
-            "a garden gnome driving a night train through a kitchen",
-        ),
+        instruction="the subject paired with one surprising companion, the two doing something together",
     ),
     "transformation": IdeaDevice(
         id="transformation",
         label="Transformation",
-        instruction="the subject caught halfway through becoming something else",
-        examples=(
-            "a paper crane unfolding into a real crane",
-            "a raincloud knitting itself into a scarf",
-        ),
+        instruction="the subject caught halfway through turning into something else",
     ),
     "scale": IdeaDevice(
         id="scale",
         label="Scale",
-        instruction="something tiny made monumental, or something monumental made tiny",
-        examples=(
-            "a teacup the size of a cathedral with a gardener at the rim",
-            "a mountain range growing out of a matchbox",
-        ),
+        instruction="the subject made far too big or far too small for what it is doing",
     ),
     "narrative": IdeaDevice(
         id="narrative",
         label="Narrative",
-        instruction="a moment with a before and an after implied, caught mid-action",
-        examples=(
-            "a raccoon caught mid-heist, pockets full of snacks, a torch beam approaching",
-            "a tortoise crossing a finish line that is still being painted",
-        ),
+        instruction="a funny or telling moment caught mid-action, with a before and an after implied",
     ),
     "collection": IdeaDevice(
         id="collection",
         label="Collection",
-        instruction="a still row or set of related subjects, arranged as the whole design",
-        examples=(
-            "a row of three birds on a wire, each a different colour",
-            "five teacups in a line, each with a different pattern",
-        ),
+        instruction="a lively set of three to five different subjects, each with its own character",
     ),
     "pattern": IdeaDevice(
         id="pattern",
         label="Pattern",
-        instruction="the motif repeated as a decorative system that covers the design",
-        examples=(
-            "a field of lightning bolts and daisies woven into a repeat",
-            "a wallpaper of tiny submarines and teacups",
-        ),
+        instruction="one or two motifs repeated at playful angles as a decorative system",
     ),
 }
 
@@ -112,18 +88,17 @@ def idea_device_rules() -> str:
         "IDEA DEVICE - how the scene is built, not what it is about:",
         (
             "- The scene is a moment, a transformation or a world, not a still life of "
-            "one object on a plain field. A collection is the exception: it is a still "
-            "row or set of related subjects, and that row is the design."
+            "one object on a plain field."
         ),
     ]
     for device in IDEA_DEVICES.values():
-        examples = "; ".join(f"'{example}'" for example in device.examples)
-        lines.append(f"- {device.id}: {device.instruction}. For example {examples}.")
+        lines.append(f"- {device.id}: {device.instruction}.")
     lines.append(
-        "- Each brief uses the idea_device of its brief slot in the input. If the "
-        "device is 'pattern', the motif fills the design. If the device is "
-        "'collection', the scene is the still row and nothing has to be happening. "
-        "Otherwise the scene shows the idea happening, not the object sitting still."
+        "- Each brief uses the idea_device of its brief slot in the input. A null "
+        "idea_device means that slot has no picture. If the device is 'pattern', "
+        "the motif fills the design. Otherwise the scene shows the idea happening, "
+        "not the object sitting still. Keep the device name out of the concept and "
+        "the scene."
     )
     return "\n".join(lines) + "\n"
 

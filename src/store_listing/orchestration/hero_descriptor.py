@@ -177,6 +177,7 @@ def compose_hero_descriptor(
     family: str = HERO_DESCRIPTOR_FAMILY,
     ink: str = HERO_DESCRIPTOR_INK,
     transparent: bool = False,
+    outline: str = "white",
 ) -> bytes:
     """Return the hero artwork with the descriptor drawn beneath it.
 
@@ -226,6 +227,7 @@ def compose_hero_descriptor(
         family=family,
         ink=ink,
         transparent=transparent,
+        outline=outline,
     )
 
     buffer = io.BytesIO()
@@ -241,6 +243,7 @@ def _draw_descriptor(
     family: str,
     ink: str,
     transparent: bool,
+    outline: str = "white",
 ) -> None:
     box_x, box_y, box_width, box_height = box
     upper = text.upper()
@@ -255,7 +258,7 @@ def _draw_descriptor(
     for line in lines:
         line_width = _line_width(line, font, tracking, measure)
         x = box_x + max(0, (box_width - line_width) // 2)
-        _draw_tracked(draw, line, x, y, font, tracking, ink, stroke)
+        _draw_tracked(draw, line, x, y, font, tracking, ink, stroke, outline)
         y += line_height
 
 
@@ -364,6 +367,7 @@ def _draw_tracked(
     tracking: int,
     ink: str,
     stroke: int,
+    outline: str = "white",
 ) -> None:
     cursor = x
     for character in line:
@@ -374,7 +378,7 @@ def _draw_tracked(
                 font=font,
                 fill=ink,
                 stroke_width=stroke,
-                stroke_fill="white",
+                stroke_fill=outline,
                 anchor="lt",
             )
         else:

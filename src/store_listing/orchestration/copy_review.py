@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Final
 
@@ -25,6 +25,7 @@ from store_listing.orchestration.copy_modes import NO_TEXT
 from store_listing.orchestration.design_briefs import DesignBrief
 from store_listing.orchestration.json_response import extract_json_objects, merge_items
 from store_listing.orchestration.llm_client import create_answer
+from store_listing.orchestration.lockup_copy import write_lockup_copy, writes_lockup_copy
 
 logger = logging.getLogger(__name__)
 
@@ -66,8 +67,8 @@ DESIGN PRINCIPLES
   not an idea.
 - The scene is the execution of the idea, not the idea itself. A scene that
   lists objects, or a single object sitting still, is clip art. A collection
-  that is a deliberate row of related subjects is the design, not clip art:
-  do not REJECT it for sitting still.
+  that is a deliberate set of distinct, lively subjects is the design, not
+  clip art: do not REJECT it for being a set.
 - The illustration shows the scene. Do not explain what the image already
   shows.
 - One idea, one joke, one identity. Extra text dilutes the design.
@@ -130,11 +131,8 @@ DESIGN PRINCIPLES
   blank place is where the line goes. KEEP or REWRITE the headline to fill it;
   do not DROP it.
 
-Examples of a description and a line:
-- "Tiny Office with Giant Coffee Mug" describes the picture; "Powered by
-  Coffee" is a line.
-- "Ghost in a Business Suit" describes the picture; "Ghosting the Meeting"
-  is a line.
+A description names what is drawn. A line says what the buyer feels, claims
+or jokes about. Every rewrite comes from that brief's own subject.
 
 Return one review for every brief. Use these actions:
 - headline: KEEP, DROP or REWRITE. DROP is the preferred answer when the
@@ -239,6 +237,48 @@ class CopyReview:
     overall_action: str = KEEP
     overall_reason: str = ""
     confidence: float = 0.0
+
+
+def _word_limits(brief: DesignBrief) -> dict[str, int]:
+    """The most words each line of a lockup holds."""
+    from store_listing.orchestration.design_silhouettes import silhouette_for
+
+    spec = silhouette_for(brief.silhouette)
+    if spec is None:
+        return {}
+    return {role.field: role.max_words for role in spec.roles if not role.graphic}
+
+
+def _fit_to_lockup(brief: DesignBrief, review: CopyReview) -> CopyReview:
+    """The editor's decisions, held to the shape of the lockup (issue #423).
+
+    Lines the layout does not draw stay empty, and the pieces of a phrase are
+    not dropped one by one. A rewrite with a line too long for its place is
+    set aside whole, because half a rewrite no longer reads as one phrase.
+    """
+    limits = _word_limits(brief)
+    if not limits:
+        return review
+    blocks = {
+        name: getattr(review, name)
+        for name in ("kicker", "headline", "subtitle", "tagline", "footer")
+    }
+    too_long = any(
+        block.action == REWRITE and len((block.rewrite or "").split()) > limits[name]
+        for name, block in blocks.items()
+        if name in limits
+    )
+    if too_long:
+        logger.info("Keeping the lines of %r: the rewrite does not fit its layout", brief.concept)
+    whole_drop = (
+        "headline" in limits and blocks["headline"].action == DROP and not _required_fields(brief)
+    )
+    fitted: dict[str, Any] = {}
+    for name, block in blocks.items():
+        held = (block.action == REWRITE and too_long) or (block.action == DROP and not whole_drop)
+        if name not in limits or held:
+            fitted[name] = CopyBlockReview(KEEP)
+    return replace(review, **fitted)
 
 
 def _brief_payload(index: int, brief: DesignBrief) -> dict[str, Any]:
@@ -481,6 +521,7 @@ def apply_copy_reviews(
             )
             continue
 
+        review = _fit_to_lockup(brief, review)
         required = _required_fields(brief)
         headline = _apply_required_block(
             brief.headline_text, review.headline, required="headline" in required
@@ -527,6 +568,14 @@ def apply_copy_reviews(
                     brief.concept,
                 )
                 result.append(brief)
+                continue
+            if not (brief.scene_description or "").strip():
+                # Without words and without a picture there is nothing left
+                # to print (issue #423).
+                logger.info(
+                    "Dropping brief %r: its words were dropped and it has no picture",
+                    brief.concept,
+                )
                 continue
             reason = _scope_reason(brief, headline=None, kicker=None, tagline=None)
             if reason is not None:
@@ -668,6 +717,8 @@ def review_batch_copy(
     extra_instructions: Sequence[str] | None = None,
     max_passes: int = 2,
     min_confidence: float = 0.6,
+    seeds: Mapping[int, str] | None = None,
+    trends: Sequence[str] = (),
 ) -> tuple[list[DesignBrief], list[str]]:
     """Ask the local model to edit the copy, then apply its decisions.
 
@@ -683,8 +734,23 @@ def review_batch_copy(
     A low-confidence review is not applied. The original copy is returned
     with the reason, so a person can look at it instead of acting on an
     uncertain edit.
+
+    A brief on a commercial lockup gets its words written as one whole phrase
+    instead (issue #423). ``seeds`` maps seed ids to their queries, so that
+    phrase stays on the brief's topic.
     """
     original = list(briefs)
+    if any(brief.copy_mode != NO_TEXT and writes_lockup_copy(brief) for brief in original):
+        return _review_with_lockups(
+            llm_completions,
+            model,
+            original,
+            extra_instructions=extra_instructions,
+            max_passes=max_passes,
+            min_confidence=min_confidence,
+            seeds=seeds,
+            trends=trends,
+        )
     if not any(brief.copy_mode != NO_TEXT for brief in original):
         return original, []
 
@@ -727,3 +793,45 @@ def review_batch_copy(
             break
 
     return current, []
+
+
+def _review_with_lockups(
+    llm_completions: Any,
+    model: str,
+    briefs: Sequence[DesignBrief],
+    *,
+    extra_instructions: Sequence[str] | None,
+    max_passes: int,
+    min_confidence: float,
+    seeds: Mapping[int, str] | None,
+    trends: Sequence[str] = (),
+) -> tuple[list[DesignBrief], list[str]]:
+    """Write the lockups' words and review the other briefs as before."""
+    from store_listing.orchestration.design_silhouettes import reading_order
+
+    kept: list[DesignBrief] = []
+    issues: list[str] = []
+    used: list[str] = []
+    for brief in briefs:
+        if brief.copy_mode != NO_TEXT and writes_lockup_copy(brief):
+            written = write_lockup_copy(
+                llm_completions, model, brief, seeds=seeds, used=used, trends=trends
+            )
+            if written is None:
+                continue
+            reviewed = apply_copy_reviews([written], [])
+            if reviewed:
+                used.append(" ".join(reading_order(written)))
+            kept.extend(reviewed)
+            continue
+        reviewed, found = review_batch_copy(
+            llm_completions,
+            model,
+            [brief],
+            extra_instructions=extra_instructions,
+            max_passes=max_passes,
+            min_confidence=min_confidence,
+        )
+        kept.extend(reviewed)
+        issues.extend(found)
+    return kept, issues

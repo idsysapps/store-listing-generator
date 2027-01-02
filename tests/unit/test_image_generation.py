@@ -11,6 +11,7 @@ from PIL import Image
 
 from store_listing.orchestration.comfyui_client import ComfyUIError, ComfyUIResult
 from store_listing.orchestration.design_briefs import DesignBrief
+from store_listing.orchestration.design_palette import palette_for
 from store_listing.orchestration.design_templates import (
     ART_TEMPLATE_IDS,
     FULL_BLEED_COMPOSITIONS,
@@ -18,7 +19,6 @@ from store_listing.orchestration.design_templates import (
 )
 from store_listing.orchestration.image_generation import (
     ARTWORK_RETRY_HINT,
-    LIGHT_INK,
     PromptBuildError,
     build_flux_prompt,
     build_negative_prompt,
@@ -63,7 +63,7 @@ class TestTheGarmentMaterial:
             recommended_materials=[{"external_id": "shirt-jet-black-m", "color": "Jet Black"}],
         )
 
-        assert font_colour(brief) == LIGHT_INK
+        assert font_colour(brief) == palette_for(brief).inks[0]
 
     def test_a_light_font_on_a_dark_garment_is_kept(self) -> None:
         brief = _make_brief(
@@ -75,11 +75,11 @@ class TestTheGarmentMaterial:
 
     def test_a_dark_font_on_a_light_garment_is_kept(self) -> None:
         brief = _make_brief(
-            font_color="#111111",
+            font_color="#1A4FD0",
             recommended_materials=[{"external_id": "shirt-white-m", "color": "White"}],
         )
 
-        assert font_colour(brief) == "#111111"
+        assert font_colour(brief) == "#1A4FD0"
 
 
 class TestBuildFluxPrompt:
@@ -215,6 +215,7 @@ class TestBuildFluxPrompt:
 
     def test_the_preset_palette_reaches_the_prompt(self) -> None:
         brief = _make_brief(
+            product_type="sublimation",
             style_preset="hand_inked_woodcut",
             visual_style="dark green and amber",
         )
@@ -256,7 +257,7 @@ class TestBuildFluxPrompt:
 
         prompt = build_flux_prompt(brief)
 
-        assert "light cream/white highlights" in prompt
+        assert "bright, light colours" in prompt
         assert "black areas are the shirt" not in prompt
         assert "the print is for a jet black garment" not in prompt.lower()
         assert "draw a shirt" not in prompt.lower()
@@ -414,6 +415,7 @@ class TestBuildFluxPrompt:
 
     def test_font_colour_defaults_to_black(self) -> None:
         brief = _make_brief(
+            product_type="sublimation",
             layout_type="text_top",
             headline_text="SPOOKY SEASON",
             font_color=None,
@@ -421,10 +423,11 @@ class TestBuildFluxPrompt:
 
         assert font_colour(brief) == "#000000"
 
-    def test_a_white_font_colour_is_kept_for_dtf_apparel(self) -> None:
+    def test_a_white_font_colour_is_kept_for_personal_dtf_apparel(self) -> None:
         # The dtf background is magenta and is removed before printing, so
         # white text is visible.
         brief = _make_brief(
+            personal_use=True,
             product_type="dtf_apparel",
             layout_type="text_top",
             headline_text="SPOOKY SEASON",
@@ -831,7 +834,7 @@ class TestPersonalImageModel:
         client.generate_flux2_image.assert_not_called()
         prompt = client.generate_qwen_image.call_args.kwargs["prompt"].lower()
         assert "flat icon" in prompt
-        assert "spot colours" in prompt
+        assert "full colour" in prompt
         assert "character" not in prompt
         assert "skeleton doing yoga poses" in prompt
         assert "do not draw a shirt" in prompt

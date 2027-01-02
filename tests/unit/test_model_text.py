@@ -12,6 +12,7 @@ from typing import Any
 
 from store_listing.orchestration.comfyui_client import ComfyUIError, ComfyUIResult
 from store_listing.orchestration.design_briefs import DesignBrief
+from store_listing.orchestration.design_palette import palette_for
 from store_listing.orchestration.model_text import (
     ModelTextCopy,
     ModelTextGenerator,
@@ -151,11 +152,12 @@ class TestPrompt:
         assert "no white sticker border" in prompt.lower()
         assert "die-cut sticker" not in prompt.lower()
 
-    def test_the_text_design_uses_the_preset_palette(self) -> None:
+    def test_the_text_design_uses_the_bright_palette(self) -> None:
         copy = model_text_copy_from_brief(_brief())
+        palette = "palette: " + ", ".join(palette_for(_brief()).names)
 
-        assert "palette: cream, rust, navy, gold" in copy.style
-        assert "palette: cream, rust, navy, gold" in build_model_text_prompt(copy)
+        assert palette in copy.style
+        assert palette in build_model_text_prompt(copy)
 
     def test_a_dtf_text_design_gets_the_no_sticker_negative(self) -> None:
         comfy = _FakeComfy([ComfyUIResult(image_bytes=b"good")])

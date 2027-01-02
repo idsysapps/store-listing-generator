@@ -99,7 +99,7 @@ class TestBuildBriefPrompt:
 
         system = messages[0]["content"].lower()
         assert "not the product" in system
-        assert "weekend tote with coffee beans" in system
+        assert "a concept that names the product" in system
 
     def test_the_prompt_says_the_scene_never_names_the_product(self) -> None:
         messages = build_brief_prompt(
@@ -275,8 +275,7 @@ class TestBuildBriefPrompt:
 
         system = messages[0]["content"]
         assert "would a stranger wear" in system.lower()
-        assert "Through A Kitchen" in system
-        assert "Kitchen Commute" in system
+        assert "a second joke in the buyer's own words" in system
         assert "should usually be null" in system
         assert "not a list of words" in system
 
@@ -881,6 +880,20 @@ class TestGenerateDesignBriefs:
         return llm
 
     def _raw(self, response_json: dict) -> MagicMock:
+        # A brief with no words and no picture is dropped (issue #423). The
+        # bare fixtures here are about something else, so they get a picture.
+        briefs = response_json.get("briefs")
+        if isinstance(briefs, list):
+            content = ("headline_text", "tagline_text", "scene_description", "layout_type")
+            response_json = {
+                **response_json,
+                "briefs": [
+                    brief
+                    if not isinstance(brief, dict) or any(key in brief for key in content)
+                    else {**brief, "scene_description": "a heron leaping over a fence"}
+                    for brief in briefs
+                ],
+            }
         choice = MagicMock()
         choice.message.content = json.dumps(response_json)
         parsed = MagicMock(choices=[choice])
@@ -1215,9 +1228,9 @@ class TestGenerateDesignBriefs:
         first_prompt = llm.with_raw_response.create.call_args_list[0].kwargs["messages"][1][
             "content"
         ]
-        assert "concepts_to_avoid" in first_prompt
+        assert "paper crane" not in first_prompt
 
-    def test_the_copy_review_drops_a_scene_tagline(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_the_copy_review_rewrites_a_lockup(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import store_listing.orchestration.design_briefs as mod
 
         monkeypatch.setenv("LLM_COPY_REVIEW", "true")
@@ -1236,49 +1249,24 @@ class TestGenerateDesignBriefs:
                             "layout_type": "type_hero",
                             "copy_mode": "type_hero",
                             "headline_text": "NIGHT TRAIN",
-                            "kicker_text": "GNOME ON THE MOVE",
+                            "kicker_text": "OTTER ON THE MOVE",
                             "tagline_text": "THROUGH A KITCHEN",
-                            "scene_description": "a garden gnome driving a night train through a kitchen",
+                            "scene_description": "an otter driving a night train through a kitchen",
                         }
                     ]
                 }
             ),
-            self._raw(
-                {
-                    "reviews": [
-                        {
-                            "index": 1,
-                            "design_stands_alone": True,
-                            "headline": {
-                                "action": "KEEP",
-                                "rewrite": None,
-                                "reason": "Reads as the main line.",
-                            },
-                            "kicker": {
-                                "action": "KEEP",
-                                "rewrite": None,
-                                "reason": "Sets up the hero.",
-                            },
-                            "tagline": {
-                                "action": "DROP",
-                                "rewrite": None,
-                                "reason": "The design stands alone.",
-                            },
-                            "overall_action": "KEEP",
-                            "overall_reason": "One clear joke.",
-                            "confidence": 0.9,
-                        }
-                    ]
-                }
-            ),
+            self._raw({"options": ["Otters ride the rails after dark"]}),
         ]
 
         generate_design_briefs(db, llm, "test-model", today=date(2026, 10, 1))
 
         kwargs = db.insert_design_brief.call_args.kwargs
-        assert kwargs["headline_text"] == "NIGHT TRAIN"
-        assert kwargs["tagline_text"] is None
+        assert kwargs["tagline_text"] == "after dark"
+        assert "Otters" in kwargs["visual_style"]
         assert llm.with_raw_response.create.call_count == 2
+        prompt = str(llm.with_raw_response.create.call_args.kwargs["messages"])
+        assert "Topic: gnome train" in prompt
 
     def test_stores_a_no_text_brief_without_copy(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import store_listing.orchestration.design_briefs as mod
@@ -1306,12 +1294,12 @@ class TestGenerateDesignBriefs:
 
         kwargs = db.insert_design_brief.call_args.kwargs
         # A no_text answer has no lines. The day's first slot is a type stack,
-        # so the concept is the picture that gets drawn.
+        # so its own scene is the picture that gets drawn.
         assert kwargs["copy_mode"] == "no_text"
         assert kwargs["layout_type"] == "full_bleed"
         assert kwargs["headline_text"] is None
         assert kwargs["silhouette"] is None
-        assert "Ghost In A Pumpkin" in (kwargs["scene_description"] or "")
+        assert kwargs["scene_description"] == "a ghost hiding inside a pumpkin"
 
     def test_the_briefs_past_the_event_quota_are_not_created(self) -> None:
         # Three briefs for the same event is a season taking the batch
@@ -1435,6 +1423,8 @@ class TestGenerateDesignBriefs:
                             "confidence": 80,
                             "source_seed_ids": [2],
                             "headline_text": "GARDEN GNOME",
+                            "tagline_text": "On Duty",
+                            "scene_description": "a gnome guarding the tomatoes",
                         },
                     ]
                 }
@@ -1770,7 +1760,7 @@ class TestGenerateDesignBriefs:
                 {
                     "briefs": [
                         {
-                            "concept": "Powered by Coffee",
+                            "concept": "Fueled by Coffee",
                             "product_type": "dtf_apparel",
                             "specific_products": ["t-shirt"],
                             "confidence": 80,
@@ -1840,7 +1830,7 @@ class TestGenerateDesignBriefs:
             {
                 "briefs": [
                     {
-                        "concept": "Powered by Coffee",
+                        "concept": "Fueled by Coffee",
                         "product_type": "dtf_apparel",
                         "specific_products": ["t-shirt"],
                         "confidence": 80,
@@ -1892,7 +1882,7 @@ class TestGenerateDesignBriefs:
             {
                 "briefs": [
                     {
-                        "concept": "Powered by Coffee",
+                        "concept": "Fueled by Coffee",
                         "product_type": "dtf_apparel",
                         "specific_products": ["t-shirt"],
                         "confidence": 80,
@@ -1944,7 +1934,7 @@ class TestGenerateDesignBriefs:
                 {
                     "briefs": [
                         {
-                            "concept": "Powered by Coffee",
+                            "concept": "Fueled by Coffee",
                             "product_type": "dtf_apparel",
                             "specific_products": ["t-shirt"],
                             "confidence": 80,
@@ -2250,8 +2240,8 @@ class TestTheVoiceOfThePrompt:
 
     def test_the_prompt_shows_what_a_line_looks_like(self) -> None:
         prompt = self._prompt()
-        assert "GOOD:" in prompt
-        assert "BAD:" in prompt
+        assert "What each voice sounds like" in prompt
+        assert "What to avoid in every voice" in prompt
 
     def test_the_examples_stay_evergreen(self) -> None:
         # A seasonal example anchors every brief in the batch, which is what
@@ -2589,18 +2579,16 @@ class TestConceptFreshness:
         defaults.update(overrides)
         return DesignBrief(**defaults)
 
-    def test_the_prompt_carries_the_concepts_the_store_already_has(self) -> None:
+    def test_the_prompt_carries_the_subjects_the_store_overuses(self) -> None:
         messages = build_brief_prompt(
             candidates=[_briefable(1, "dad jokes shirt")],
             context=[],
             today=date(2026, 10, 29),
-            recent_concepts=["A field of lightning bolts and daisies woven into a repeat"],
+            recent_concepts=[f"A heron and {thing}" for thing in ("rain", "a boat", "ice", "mud")],
         )
 
         user = json.loads(messages[1]["content"])
-        assert user["concepts_to_avoid"] == [
-            "A field of lightning bolts and daisies woven into a repeat"
-        ]
+        assert user["overused_subjects"] == ["heron"]
         assert "already in the store" in messages[0]["content"]
 
     def test_a_repeated_concept_is_dropped(self) -> None:
@@ -2717,9 +2705,10 @@ class TestTheIdeaDevices:
         payload = json.loads(self._messages()[1]["content"])
 
         devices = [slot["idea_device"] for slot in payload["brief_slots"]]
+        pictured = [device for device in devices if device]
 
         assert len(devices) == payload["max_briefs"]
-        assert len(set(devices)) >= 6
+        assert len(set(pictured)) >= 4
 
     def test_the_system_prompt_names_every_device(self) -> None:
         system = self._messages()[0]["content"]

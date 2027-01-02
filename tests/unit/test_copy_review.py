@@ -153,13 +153,13 @@ class TestBuildCopyReviewPrompt:
         assert "do not keep a tagline just because it names the occasion" in system
         assert "all souls day" in system
 
-    def test_an_icon_row_keeps_the_greeting_and_the_still_row(self) -> None:
+    def test_an_icon_row_keeps_the_greeting_and_the_set(self) -> None:
         system = build_copy_review_prompt([_brief()])[0]["content"].lower()
 
         assert "icon_row" in system
         assert "short greeting" in system
         assert "do not drop it for naming the observance" in system
-        assert "deliberate row" in system
+        assert "deliberate set" in system
         assert "do not reject" in system
 
     def test_names_required_flanks_on_a_collegiate_arch(self) -> None:

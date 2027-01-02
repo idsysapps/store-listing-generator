@@ -42,6 +42,7 @@ __all__ = [
     "carrier_is_attached",
     "check_text_plan_fit",
     "check_text_plan_mix",
+    "headstone_fits",
     "infer_surface",
     "read_text_plan_response",
     "text_integration_rules",
@@ -368,7 +369,8 @@ def text_integration_rules() -> str:
         "typographic (the type is the design and needs no surface).\n"
         "- carriers: none, sign, label, banner, ticket, book, packaging, headstone, "
         "apparel, screen. Combine a method and a carrier freely: embroidered on a "
-        "banner, letterpress on a label, carved into a headstone, painted on a sign. "
+        "banner, letterpress on a label, carved into a wooden sign, painted on a sign. "
+        "Use a headstone only when the concept is itself about a graveyard. "
         "A carrier is an object in the illustration, not a mockup of the product for "
         "sale. A DTF design is print artwork: never use 'apparel' as a carrier, "
         "because a garment in the scene is a product mockup.\n"
@@ -390,7 +392,7 @@ def text_integration_rules() -> str:
         "- When the carrier is not 'none', rewrite scene_description to include the "
         "blank carrier, keep the original picture, and keep it under 35 words. The "
         "image model must be able to draw it: a sign, a label, a banner, a ticket, a "
-        "book, packaging, a headstone, a screen. No lettering, words, numbers or symbols "
+        "book, packaging, a screen. No lettering, words, numbers or symbols "
         "on it.\n"
         "- The template's text zones are where the design expects the words. Put the "
         "carrier in one of those zones and name that region.\n"
@@ -597,6 +599,24 @@ def carrier_is_attached(plan: TextPlan, scene: str | None) -> bool:
     return any(word in text for word in ATTACHMENT_WORDS)
 
 
+_GRAVE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:headstones?|tombstones?|gravestones?|graves?|graveyards?|cemeter(?:y|ies)|"
+    r"tomb|crypt|mausoleum|epitaph|funeral|burial|buried|undertaker|mortician|"
+    r"memento mori|r\.?i\.?p|rest in peace|halloween|haunted|zombies?|ghosts?|"
+    r"all souls|undead|dead|death)\b",
+    re.IGNORECASE,
+)
+
+
+def headstone_fits(*texts: object) -> bool:
+    """Whether a design is about graves, so a headstone may carry its words.
+
+    Offered as a stock carrier, a headstone turned up beside a jar of
+    sourdough starter (issue #423).
+    """
+    return any(isinstance(text, str) and _GRAVE_RE.search(text) for text in texts)
+
+
 def infer_surface(carrier: str, description: str | None) -> str:
     """The surface a carrier is made of, from its description or its kind."""
     text = (description or "").lower()
@@ -628,7 +648,14 @@ def check_text_plan_fit(
             issues.append(
                 f"brief {number} uses 'apparel' as a carrier on a DTF design; a "
                 "garment is a product mockup, not artwork. Choose a sign, label, "
-                "banner, ticket, book, packaging, headstone or screen, or no carrier"
+                "banner, ticket, book, packaging or screen, or no carrier"
+            )
+        if plan.carrier == "headstone" and not headstone_fits(
+            entry.get("concept"), entry.get("scene"), entry.get("headline"), entry.get("tagline")
+        ):
+            issues.append(
+                f"brief {number} uses a headstone for an unrelated concept; choose "
+                "another carrier or no carrier"
             )
         if plan.needs_carrier and plan.surface == "none":
             issues.append(

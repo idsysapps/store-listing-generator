@@ -23,10 +23,9 @@ class TestTheVocabulary:
     def test_there_are_enough_devices_for_a_batch(self) -> None:
         assert len(DEVICE_IDS) >= 6
 
-    def test_every_device_has_an_instruction_and_examples(self) -> None:
+    def test_every_device_has_an_instruction(self) -> None:
         for device_id, device in IDEA_DEVICES.items():
             assert device.instruction.strip(), device_id
-            assert device.examples, device_id
 
     def test_the_devices_are_not_the_same_instruction(self) -> None:
         instructions = [device.instruction for device in IDEA_DEVICES.values()]
@@ -54,13 +53,13 @@ class TestTheRules:
         assert "still life" in rules
         assert "not a still life of one object" in rules
 
-    def test_a_collection_is_a_still_row(self) -> None:
+    def test_a_collection_is_a_lively_set(self) -> None:
         device = IDEA_DEVICES["collection"]
         rules = idea_device_rules().lower()
 
-        assert "still row" in device.instruction
-        assert "still row" in rules
-        assert "nothing has to be happening" in rules
+        assert "lively set" in device.instruction
+        assert "lively set" in rules
+        assert "for example" not in rules
 
     def test_the_rules_carry_no_seasonal_anchor(self) -> None:
         # A seasonal example anchors every brief of the batch (issue #200).

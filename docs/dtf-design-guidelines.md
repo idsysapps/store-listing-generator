@@ -16,7 +16,7 @@ needs.
 - **Design the negative space.** Let the shirt colour show around and through
   the design. A shape can be defined by what is *not* printed.
 - **Keep the ink to the subject, the words and intentional carriers.** A sign,
-  label, headstone, banner or screen is a carrier: the words belong on it. A
+  label, banner or screen is a carrier: the words belong on it. A
   plate behind a slogan is not.
 - **Prefer type directly on the garment.** Use a solid band or bar only when
   the text plan names a carrier.
@@ -91,10 +91,14 @@ actually offers; never invent a garment colour.
 - The **first recommended material is the garment**. Its `color` is the shirt
   colour, and the mockup/listing uses that colour.
 - **Black or dark garment** (Jet Black, Dark Heather): the black areas of the
-  design are the shirt, not ink. Draw light highlights and lines, drop
-  near-black pixels from the print file, and use a light ink for the text.
+  design are the shirt, not ink. Draw bright, light colours, drop
+  near-black pixels from the print file, and use a bright ink for the text.
 - **Light or white garment**: the design is printed in ink. Keep the black
-  areas and use a dark ink for the text.
+  areas and use a deeper coloured ink for the text.
+- **Colour**: sellable designs are drawn in full colour. Each brief gets one
+  of several bright three-ink palettes (`design_palette.py`), matched to its
+  garment so every line keeps a contrast of at least 3:1. Black or white text
+  is replaced by the lead ink, and only long small print uses a neutral.
 - A design built for a dark garment is not offered on a light one unless the
   black is printed; the recommended material decides.
 
@@ -105,3 +109,14 @@ actually offers; never invent a garment colour.
   border that was not intentional.
 - Check the opaque coverage in the render log. A design that covers most of
   its placement should have a reason.
+
+## Mood and variety
+
+- Everyday designs are cheerful and welcoming. Devotional designs stay
+  reverent, in rich colour (`colour_phrase` in `design_palette.py`).
+- Each brief slot gets its own seed, and repeated or worn-out subjects are
+  rejected (`subject_freshness.py`). The words of a lockup are written as one
+  phrase and keep any live trend the brief merged in (`lockup_copy.py`).
+- A headstone carries text only when the design is about a graveyard.
+- A batch is shared out over the active colours of the same garment at the
+  same cost (`spread_garment_colours`).
