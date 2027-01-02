@@ -2938,6 +2938,26 @@ class TestRewriteLetteredBrief:
         assert rewritten.scene_description == "a skeleton holding a yoga pose under a palm tree"
         assert llm.with_raw_response.create.call_count == 1
 
+    def test_a_rewrite_that_still_asks_for_text_is_asked_again(self) -> None:
+        llm = MagicMock()
+        llm.with_raw_response.create.side_effect = [
+            self._raw({"scene_description": "two vintage clocks with floating numerals"}),
+            self._raw({"scene_description": "two vintage clocks with blank faces"}),
+        ]
+
+        rewritten = rewrite_lettered_brief(llm, "briefs-model", self._row(), "lettering")
+
+        assert rewritten is not None
+        assert rewritten.scene_description == "two vintage clocks with blank faces"
+        second = llm.with_raw_response.create.call_args.kwargs["messages"]
+        assert "numerals" in second[-1]["content"]
+
+    def test_a_second_rewrite_that_asks_for_text_is_not_used(self) -> None:
+        llm = self._llm({"scene_description": "a wrench and hammer with decorative script"})
+
+        assert rewrite_lettered_brief(llm, "briefs-model", self._row(), "lettering") is None
+        assert llm.with_raw_response.create.call_count == 2
+
     def test_a_repeated_scene_is_not_a_rewrite(self) -> None:
         scene = "a skeleton doing yoga beside a wooden welcome sign"
         llm = self._llm(self._answer(scene))

@@ -108,7 +108,7 @@ from store_listing.orchestration.pricing import (
 )
 from store_listing.orchestration.promotion import ORIGIN_TREND
 from store_listing.orchestration.scene_cleanup import without_backdrop
-from store_listing.orchestration.scene_text import strip_lettering
+from store_listing.orchestration.scene_text import readable_mark_cues, strip_lettering
 from store_listing.orchestration.seed_curation import (
     PRODUCT_TAGS,
     _log_llm_response,
@@ -2490,7 +2490,9 @@ def _lettering_rewrite_messages(
             f"{reason}\n"
             'Return ONLY JSON: {"scene_description": "..."}.\n'
             "One sentence, under 35 words. No signs, labels, badges, menus, screens, "
-            "newspapers, packaging, or anything a person would read. For clocks, dials, "
+            "newspapers, packaging, or anything a person would read. Do not ask for "
+            "text, script, typography, words, numbers, or numerals anywhere in the "
+            "picture, and do not write out a year or a time in digits. For clocks, dials, "
             "gauges, or calendars, explicitly specify blank, numeral-free faces with no "
             "digits or numbers. Do not put the "
             "headline in the scene. Do not return the previous scene. Do not name the "
@@ -2528,19 +2530,8 @@ def _scene_from_rewrite(text: str) -> str | None:
     return None
 
 
-def rewrite_lettered_brief(
-    llm_completions: Any,
-    model: str,
-    brief_row: dict[str, Any],
-    reason: str,
-) -> DesignBrief | None:
-    """Ask the briefs model for a different picture of the same idea.
-
-    The call asks for a scene and nothing else. The previous scene is named as
-    the picture that failed, not as a field to copy. A reply that cannot be
-    read, names the product, or repeats that picture is left unused.
-    """
-    messages = _lettering_rewrite_messages(brief_row, reason)
+def _ask_for_scene(llm_completions: Any, model: str, messages: list[dict[str, str]]) -> str | None:
+    """The scene the briefs model wrote, or None when it wrote none."""
     raw, error = create_answer(llm_completions, model, messages, "scene rewrite")
     if error is not None or raw is None:
         logger.warning("The lettering rewrite failed: %s", error or "no response")
@@ -2557,6 +2548,56 @@ def rewrite_lettered_brief(
     if scene is None:
         logger.warning("The lettering rewrite had no scene: %s", content[:500])
         return None
+    return scene
+
+
+def rewrite_lettered_brief(
+    llm_completions: Any,
+    model: str,
+    brief_row: dict[str, Any],
+    reason: str,
+) -> DesignBrief | None:
+    """Ask the briefs model for a different picture of the same idea.
+
+    The call asks for a scene and nothing else. The previous scene is named as
+    the picture that failed, not as a field to copy. A reply that cannot be
+    read, names the product, or repeats that picture is left unused.
+    """
+    messages = _lettering_rewrite_messages(brief_row, reason)
+    product_mockup = "mockup" in reason.lower() or "product photo" in reason.lower()
+    scene = _ask_for_scene(llm_completions, model, messages)
+    if scene is None:
+        return None
+    if not product_mockup:
+        # A rewrite that asks for numerals or script fails the same way the
+        # first scene did, so the model gets one more try (issue #430).
+        cues = readable_mark_cues(strip_lettering(scene))
+        if cues:
+            logger.info("Asking again for a scene without %s: %s", ", ".join(cues), scene)
+            retry = [
+                *messages,
+                {"role": "assistant", "content": json.dumps({"scene_description": scene})},
+                {
+                    "role": "user",
+                    "content": (
+                        f"That scene still asks for readable marks: {', '.join(cues)}. "
+                        "Write a new scene of objects and shapes only, with no text, "
+                        "script, words, numbers, or numerals. Return ONLY the same JSON."
+                    ),
+                },
+            ]
+            scene = _ask_for_scene(llm_completions, model, retry)
+            if scene is None:
+                return None
+            cues = readable_mark_cues(strip_lettering(scene))
+            if cues:
+                logger.warning(
+                    "The lettering rewrite for brief %s still asks for %s: %s",
+                    brief_row.get("id"),
+                    ", ".join(cues),
+                    scene,
+                )
+                return None
     scene = strip_lettering(scene).strip()
     if not scene:
         logger.warning("The lettering rewrite was only words for brief %s", brief_row.get("id"))
@@ -2566,7 +2607,6 @@ def rewrite_lettered_brief(
         logger.warning("The lettering rewrite was rejected: %s", scene_reason)
         return None
     current = strip_lettering((str(brief_row.get("scene_description") or "")).strip())
-    product_mockup = "mockup" in reason.lower() or "product photo" in reason.lower()
     if product_mockup and (brief_row.get("product_type") or "dtf_apparel") == "dtf_apparel":
         scene = without_backdrop(scene)
     if not product_mockup and _scene_identity(scene) == _scene_identity(current):

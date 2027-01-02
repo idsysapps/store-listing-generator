@@ -57,7 +57,7 @@ from store_listing.orchestration.personal_design import (
     graphic_prompt,
 )
 from store_listing.orchestration.scene_cleanup import scene_shows_people, without_backdrop
-from store_listing.orchestration.scene_text import strip_lettering
+from store_listing.orchestration.scene_text import strip_lettering, with_plain_clock_faces
 
 logger = logging.getLogger(__name__)
 
@@ -383,6 +383,8 @@ def build_flux_prompt(brief: DesignBrief) -> str:
     bright = _bright_look(brief)
     if bright is not None:
         scene = without_spot_colours(scene)
+    if not brief.personal_use and not getattr(brief, "label_plates", ()):
+        scene = with_plain_clock_faces(scene)
 
     if template_id == "full_bleed" and brief.headline_text:
         logger.warning(
